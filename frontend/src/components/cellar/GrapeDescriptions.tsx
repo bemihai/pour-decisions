@@ -35,7 +35,7 @@ function GrapeDescription({ grape }: { grape: GrapeDetail }) {
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium capitalize">{grape.name}</h3>
         <DescriptionActionButton subject={grape.name} description={description} isGenerating={isGenerating} onClick={handleGenerate} />
       </div>
