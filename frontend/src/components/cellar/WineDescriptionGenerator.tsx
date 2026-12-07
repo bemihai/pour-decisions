@@ -41,7 +41,7 @@ export default function WineDescriptionGenerator({ wineId, initialDescription }:
   return (
     <>
       <CardHeader className="pb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2">
           <CardTitle className="type-section-title text-foreground">About this wine</CardTitle>
           <DescriptionActionButton subject="wine" description={description} isGenerating={isGenerating} onClick={handleGenerate} />
         </div>
