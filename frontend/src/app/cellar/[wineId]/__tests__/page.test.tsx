@@ -185,7 +185,7 @@ describe("wine detail presentation", () => {
     fireEvent.click(screen.getByText("Read full description"));
     fireEvent.click(screen.getByText("About Representative Producer"));
     fireEvent.click(screen.getByText("About Representative Region"));
-    fireEvent.click(screen.getByText("Grapes"));
+    fireEvent.click(screen.getByText("About cabernet franc"));
     fireEvent.click(screen.getByText("Technical details"));
 
     expect(screen.getAllByText("A concise wine description.")).toHaveLength(2);
@@ -193,6 +193,7 @@ describe("wine detail presentation", () => {
     expect(screen.getByRole("button", { name: "Generate producer description" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Regenerate region description" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Generate cabernet franc description" })).toBeEnabled();
+    expect(screen.queryByText("Grapes")).not.toBeInTheDocument();
     expect(generateWineDescription).not.toHaveBeenCalled();
     expect(generateProducerDescription).not.toHaveBeenCalled();
     expect(generateRegionDescription).not.toHaveBeenCalled();

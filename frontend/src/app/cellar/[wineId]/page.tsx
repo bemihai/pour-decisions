@@ -370,17 +370,7 @@ export default async function WineDetailPage({ params }: PageProps) {
                   initialDescription={wine.region_description}
                 />
               )}
-              {wine.grapes.length > 0 && (
-                <details className="group border-t border-border first:border-t-0">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    Grapes
-                    <ChevronDown className="size-4 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />
-                  </summary>
-                  <div className="pb-4">
-                    <GrapeDescriptions grapes={wine.grapes} showHeading={false} />
-                  </div>
-                </details>
-              )}
+              {wine.grapes.length > 0 && <GrapeDescriptions grapes={wine.grapes} />}
               <details className="group border-t border-border first:border-t-0">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   Technical details

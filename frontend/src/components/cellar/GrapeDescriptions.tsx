@@ -2,6 +2,8 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ChevronDown } from "lucide-react";
+
 import DescriptionActionButton from "@/components/cellar/DescriptionActionButton";
 import { generateGrapeDescription } from "@/lib/api";
 import type { GrapeDetail } from "@/lib/types";
@@ -9,6 +11,7 @@ import type { GrapeDetail } from "@/lib/types";
 function GrapeDescription({ grape }: { grape: GrapeDetail }) {
   const router = useRouter();
   const pending = useRef(false);
+  const disclosure = useRef<HTMLDetailsElement>(null);
   const [description, setDescription] = useState(grape.description);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,6 +27,7 @@ function GrapeDescription({ grape }: { grape: GrapeDetail }) {
         throw new Error("No description returned");
       }
       setDescription(result.description);
+      if (disclosure.current) disclosure.current.open = true;
       router.refresh();
     } catch {
       setError("Could not generate a grape description. Any previous description has been kept. Please retry.");
@@ -34,31 +38,32 @@ function GrapeDescription({ grape }: { grape: GrapeDetail }) {
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium capitalize">{grape.name}</h3>
-        <DescriptionActionButton subject={grape.name} description={description} isGenerating={isGenerating} onClick={handleGenerate} />
+    <div className="border-t border-border first:border-t-0">
+      <div className="flex items-start gap-2">
+        <details ref={disclosure} className="group min-w-0 flex-1">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            About {grape.name}
+            <ChevronDown className="size-4 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />
+          </summary>
+          <div className="pb-4">
+            <p className="max-w-[76ch] text-sm leading-relaxed text-foreground">
+              {description || "No grape description available yet."}
+            </p>
+          </div>
+        </details>
+        <div className="mt-3">
+          <DescriptionActionButton subject={grape.name} description={description} isGenerating={isGenerating} onClick={handleGenerate} />
+        </div>
       </div>
-      <p className="max-w-[76ch] text-sm leading-relaxed text-foreground">
-        {description || "No grape description available yet."}
-      </p>
-      {error && <p role="alert" className="type-caption text-destructive">{error}</p>}
+      {error && <p role="alert" className="type-caption pb-4 text-destructive">{error}</p>}
     </div>
   );
 }
 
-interface GrapeDescriptionsProps {
-  grapes: GrapeDetail[];
-  showHeading?: boolean;
-}
-
-export default function GrapeDescriptions({ grapes, showHeading = true }: GrapeDescriptionsProps) {
+export default function GrapeDescriptions({ grapes }: { grapes: GrapeDetail[] }) {
   if (grapes.length === 0) return null;
   return (
-    <section aria-label="About the Grapes" className="flex flex-col gap-4">
-      {showHeading && (
-        <h2 className="type-label font-semibold uppercase tracking-wide text-muted-foreground">About the Grapes</h2>
-      )}
+    <section aria-label="About the Grapes" className="border-t border-border first:border-t-0">
       {grapes.map((grape) => (
         <GrapeDescription key={`${grape.id}:${grape.description ?? ""}`} grape={grape} />
       ))}
