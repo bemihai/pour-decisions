@@ -27,6 +27,7 @@ import TastingNote from "@/components/TastingNote";
 import WineDescriptionGenerator from "@/components/cellar/WineDescriptionGenerator";
 import GrapeDescriptions from "@/components/cellar/GrapeDescriptions";
 import ProducerDescriptionGenerator from "@/components/cellar/ProducerDescriptionGenerator";
+import RegionDescriptionGenerator from "@/components/cellar/RegionDescriptionGenerator";
 
 export const dynamic = "force-dynamic";
 
@@ -293,28 +294,11 @@ export default async function WineDetailPage({ params }: PageProps) {
         <div className="flex flex-col gap-6 lg:col-span-2">
           {/* About this Wine */}
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="type-section-title text-foreground">About this wine</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {wine.description ? (
-                <details className="group max-w-[76ch]">
-                  <summary className="cursor-pointer list-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="line-clamp-3 text-sm leading-relaxed text-foreground group-open:hidden">
-                      {wine.description}
-                    </span>
-                    <span className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-primary">
-                      <span className="group-open:hidden">Read full description</span>
-                      <span className="hidden group-open:inline">Hide full description</span>
-                      <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
-                    </span>
-                  </summary>
-                  <p className="mt-3 text-sm leading-relaxed text-foreground">{wine.description}</p>
-                </details>
-              ) : (
-                <WineDescriptionGenerator wineId={wine.id} />
-              )}
-            </CardContent>
+            <WineDescriptionGenerator
+              key={`${wine.id}:${wine.description ?? ""}`}
+              wineId={wine.id}
+              initialDescription={wine.description}
+            />
           </Card>
 
           <Card className="bg-brand-cream/35 dark:bg-brand-gold/10">
@@ -371,32 +355,20 @@ export default async function WineDetailPage({ params }: PageProps) {
             </CardHeader>
             <CardContent>
               {wine.producer_id && (
-                <details className="group border-t border-border first:border-t-0">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    About {wine.producer_name ?? "the producer"}
-                    <ChevronDown className="size-4 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />
-                  </summary>
-                  <div className="pb-4">
-                    {wine.producer_description ? (
-                      <p className="max-w-[76ch] text-sm leading-relaxed text-foreground">{wine.producer_description}</p>
-                    ) : (
-                      <ProducerDescriptionGenerator wineId={wine.id} />
-                    )}
-                  </div>
-                </details>
+                <ProducerDescriptionGenerator
+                  key={`${wine.producer_id}:${wine.producer_description ?? ""}`}
+                  wineId={wine.id}
+                  producerName={wine.producer_name ?? "the producer"}
+                  initialDescription={wine.producer_description}
+                />
               )}
-              {(wine.region_name || wine.region_description) && (
-                <details className="group border-t border-border first:border-t-0">
-                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    About {wine.region_name ?? "the region"}
-                    <ChevronDown className="size-4 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />
-                  </summary>
-                  <div className="pb-4">
-                    <p className="max-w-[76ch] text-sm leading-relaxed text-foreground">
-                      {wine.region_description ?? "No region description is available."}
-                    </p>
-                  </div>
-                </details>
+              {wine.region_id && (
+                <RegionDescriptionGenerator
+                  key={`${wine.region_id}:${wine.region_description ?? ""}`}
+                  regionId={wine.region_id}
+                  regionName={wine.region_name ?? "the region"}
+                  initialDescription={wine.region_description}
+                />
               )}
               {wine.grapes.length > 0 && (
                 <details className="group border-t border-border first:border-t-0">

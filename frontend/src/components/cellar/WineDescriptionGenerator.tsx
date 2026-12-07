@@ -1,76 +1,69 @@
 "use client";
 
-/**
- * WineDescriptionGenerator — isolated client island for the wine detail page.
- *
- * Renders a "Generate Description" button and manages the async state for
- * POST /api/wines/:id/description. On success it replaces itself with the
- * generated description text so the detail page stays server-rendered otherwise.
- */
+import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ChevronDown } from "lucide-react";
 
-import { useState } from "react";
-import { Loader2, Sparkles } from "lucide-react";
-
+import DescriptionActionButton from "@/components/cellar/DescriptionActionButton";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { generateWineDescription } from "@/lib/api";
-import { Button } from "@/components/ui/button";
-
-// ---------------------------------------------------------------------------
-// Props
-// ---------------------------------------------------------------------------
 
 interface WineDescriptionGeneratorProps {
   wineId: number;
+  initialDescription: string | null;
 }
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
-export default function WineDescriptionGenerator({ wineId }: WineDescriptionGeneratorProps) {
-  const [description, setDescription] = useState<string | null>(null);
+export default function WineDescriptionGenerator({ wineId, initialDescription }: WineDescriptionGeneratorProps) {
+  const router = useRouter();
+  const pending = useRef(false);
+  const [description, setDescription] = useState(initialDescription);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (description) {
-    return <p className="max-w-[76ch] text-sm leading-relaxed text-foreground">{description}</p>;
-  }
-
   async function handleGenerate() {
+    if (pending.current) return;
+    pending.current = true;
     setIsGenerating(true);
     setError(null);
     try {
       const result = await generateWineDescription(wineId);
-      if (result.success && result.description) {
-        setDescription(result.description);
-      } else {
-        setError("Generation returned no description.");
-      }
+      if (!result.success || !result.description) throw new Error("No description returned");
+      setDescription(result.description);
+      router.refresh();
     } catch {
-      setError("Failed to generate description. Please try again.");
+      setError("Could not generate the wine description. Any previous description has been kept. Please retry.");
     } finally {
+      pending.current = false;
       setIsGenerating(false);
     }
   }
 
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-sm text-muted-foreground">No description available yet.</p>
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={handleGenerate}
-        disabled={isGenerating}
-        className="w-fit"
-      >
-        {isGenerating ? (
-          <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
+    <>
+      <CardHeader className="pb-3">
+        <div className="flex items-center gap-2">
+          <CardTitle className="type-section-title text-foreground">About this wine</CardTitle>
+          <DescriptionActionButton subject="wine" description={description} isGenerating={isGenerating} onClick={handleGenerate} />
+        </div>
+      </CardHeader>
+      <CardContent>
+        {description ? (
+          <details className="group max-w-[76ch]">
+            <summary className="cursor-pointer list-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <span className="line-clamp-3 text-sm leading-relaxed text-foreground group-open:hidden">{description}</span>
+              <span className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-primary">
+                <span className="group-open:hidden">Read full description</span>
+                <span className="hidden group-open:inline">Hide full description</span>
+                <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+              </span>
+            </summary>
+            <p className="mt-3 text-sm leading-relaxed text-foreground">{description}</p>
+          </details>
         ) : (
-          <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
+          <p className="text-sm text-muted-foreground">No description available yet.</p>
         )}
-        {isGenerating ? "Generating…" : "Generate Description"}
-      </Button>
-      {error && <p className="type-caption text-destructive">{error}</p>}
-    </div>
+        {error && <p role="alert" className="type-caption mt-2 text-destructive">{error}</p>}
+      </CardContent>
+    </>
   );
 }
-

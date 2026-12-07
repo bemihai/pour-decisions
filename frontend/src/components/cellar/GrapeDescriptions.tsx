@@ -2,9 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Sparkles } from "lucide-react";
-
-import { Button } from "@/components/ui/button";
+import DescriptionActionButton from "@/components/cellar/DescriptionActionButton";
 import { generateGrapeDescription } from "@/lib/api";
 import type { GrapeDetail } from "@/lib/types";
 
@@ -37,25 +35,13 @@ function GrapeDescription({ grape }: { grape: GrapeDetail }) {
 
   return (
     <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-medium capitalize">{grape.name}</h3>
+      <div className="flex items-center gap-2">
+        <h3 className="text-sm font-medium capitalize">{grape.name}</h3>
+        <DescriptionActionButton subject={grape.name} description={description} isGenerating={isGenerating} onClick={handleGenerate} />
+      </div>
       <p className="max-w-[76ch] text-sm leading-relaxed text-foreground">
         {description || "No grape description available yet."}
       </p>
-      <Button
-        variant="outline"
-        size="sm"
-        className="w-fit"
-        onClick={handleGenerate}
-        disabled={isGenerating}
-        aria-label={`${description ? "Regenerate" : "Generate"} ${grape.name} description`}
-      >
-        {isGenerating ? (
-          <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
-        ) : (
-          <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
-        )}
-        {isGenerating ? "Generating…" : description ? "Regenerate Description" : "Generate Description"}
-      </Button>
       {error && <p role="alert" className="type-caption text-destructive">{error}</p>}
     </div>
   );

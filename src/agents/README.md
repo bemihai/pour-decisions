@@ -1,6 +1,6 @@
 # Agents Module
 
-> **Project version:** 0.15.0 — last verified 2026-11-03.
+> **Project version:** 0.15.0 — last verified 2026-12-07.
 > Current behavior is described from the active implementation and configuration; historical
 > milestone evidence remains in its dedicated records.
 
@@ -203,7 +203,7 @@ description = service.get_wine_description(wine)
 
 ## Prompts (`prompts/`)
 
-`prompts/versions.yml` is the authoritative manifest for the six production prompt assets. Each
+`prompts/versions.yml` is the authoritative manifest for the seven production prompt assets. Each
 entry declares a stable logical name, exact file, renderer, optional human label, and description.
 `PromptRegistry` loads the manifest and every asset once per process through
 `get_prompt_registry()`. Application startup and eval preflight construct the registry before
@@ -225,6 +225,7 @@ Prompt assets used by the agent and description services:
 | `wine_description` | `wine_description_prompt.md` | Python formatting | Description service (wine) |
 | `producer_description` | `producer_description_prompt.md` | Python formatting | Description service (producer) |
 | `grape_description` | `grape_description_prompt.md` | Python formatting | Description service (grape) |
+| `region_description` | `region_description_prompt.md` | Python formatting | Description service (region) |
 
 ### Prompt and execution hashes
 

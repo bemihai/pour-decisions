@@ -1,31 +1,59 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import WineDescriptionGenerator from "@/components/cellar/WineDescriptionGenerator";
 import { generateWineDescription } from "@/lib/api";
+import type { DescriptionResponse } from "@/lib/types";
 
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("@/lib/api", () => ({ generateWineDescription: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 
-describe("wine detail description generation", () => {
-  it.each([1079, 1082])("displays the fallback returned for wine %s", async (wineId) => {
-    const description = "Based on general knowledge of the grape, this style may show fresh fruit character.";
-    vi.mocked(generateWineDescription).mockResolvedValue({
-      success: true, description, drink_from_year: 2026, drink_to_year: 2027,
-    });
-    render(<WineDescriptionGenerator wineId={wineId} />);
-    fireEvent.click(screen.getByRole("button", { name: "Generate Description" }));
-    expect(await screen.findByText(description)).toBeInTheDocument();
-    expect(generateWineDescription).toHaveBeenCalledExactlyOnceWith(wineId);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+const generated: DescriptionResponse = {
+  success: true,
+  description: "A supported wine description.",
+  drink_from_year: null,
+  drink_to_year: null,
+};
+
+describe("wine detail description controls", () => {
+  it("shows a named icon action for cached text without generating on load", () => {
+    render(<WineDescriptionGenerator wineId={1079} initialDescription="Previously cached description." />);
+    expect(screen.getAllByText("Previously cached description.")).toHaveLength(2);
+    const button = screen.getByRole("button", { name: "Regenerate wine description" });
+    expect(button).toBeEnabled();
+    expect(button).toHaveTextContent("");
+    expect(generateWineDescription).not.toHaveBeenCalled();
   });
 
-  it("shows generation failure without automatically retrying", async () => {
-    vi.mocked(generateWineDescription).mockRejectedValue(new Error("generation failed"));
-    render(<WineDescriptionGenerator wineId={1079} />);
-    fireEvent.click(screen.getByRole("button", { name: "Generate Description" }));
-    expect(await screen.findByText("Failed to generate description. Please try again.")).toBeInTheDocument();
+  it("generates from a missing state and keeps the action for regeneration", async () => {
+    vi.mocked(generateWineDescription).mockResolvedValue(generated);
+    render(<WineDescriptionGenerator wineId={1079} initialDescription={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "Generate wine description" }));
+    expect(await screen.findAllByText(generated.description!)).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Regenerate wine description" })).toBeEnabled();
+    expect(generateWineDescription).toHaveBeenCalledExactlyOnceWith(1079);
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  it("disables a pending action and retains previous text on failure and retry", async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(generateWineDescription)
+      .mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
+      .mockResolvedValueOnce(generated);
+    render(<WineDescriptionGenerator wineId={1079} initialDescription="Previously cached description." />);
+    const button = screen.getByRole("button", { name: "Regenerate wine description" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "Generating wine description" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generating wine description" })).toHaveAttribute("aria-busy", "true");
     expect(generateWineDescription).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Generate Description" })).toBeEnabled();
+    await act(async () => reject(new Error("unavailable")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Please retry");
+    expect(screen.getAllByText("Previously cached description.")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate wine description" }));
+    await waitFor(() => expect(screen.getAllByText(generated.description!)).toHaveLength(2));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

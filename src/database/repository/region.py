@@ -99,3 +99,10 @@ class RegionRepository:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM regions ORDER BY country, primary_name")
             return [Region(**dict(row)) for row in cursor.fetchall()]
+
+    def update_description(self, region_id: int, description: str) -> bool:
+        """Persist a successful description for every wine sharing the region."""
+        with get_db_connection(self.db_path) as conn:
+            cursor = conn.execute("UPDATE regions SET description = ? WHERE id = ?", (description, region_id))
+            conn.commit()
+            return cursor.rowcount == 1

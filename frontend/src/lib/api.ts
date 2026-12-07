@@ -672,3 +672,10 @@ export function generateGrapeDescription(grapeId: number): Promise<DescriptionRe
     body: JSON.stringify({ use_rag_context: true, use_web_search: true }),
   });
 }
+
+export function generateRegionDescription(regionId: number): Promise<DescriptionResponse> {
+  return fetchJSON<DescriptionResponse>(`/regions/${regionId}/description`, {
+    method: "POST",
+    body: JSON.stringify({ use_rag_context: true, use_web_search: true }),
+  });
+}
