@@ -22,7 +22,7 @@ from src.agents.memory import ConversationMemoryManager, SessionMemoryConfig, lo
 from src.agents.prompt_registry import get_prompt_registry
 from src.agents.tools import build_tool_registry
 from src.agents.tools.registry import ToolRegistry
-from src.api.routes import cellar, chat, conversations, grapes, shopping_list, taste_profile, tools, wines
+from src.api.routes import cellar, chat, conversations, grapes, regions, shopping_list, taste_profile, tools, wines
 from src.database.repository.conversation import ConversationStorageUnavailable
 from src.retrieval import (
     HybridRetriever,
@@ -267,6 +267,7 @@ app.include_router(taste_profile.router)
 app.include_router(shopping_list.router)
 app.include_router(wines.router)
 app.include_router(grapes.router)
+app.include_router(regions.router)
 app.include_router(tools.router)
 
 

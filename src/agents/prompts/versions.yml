@@ -34,3 +34,9 @@ prompts:
     renderer: python_format
     label: "grape-guide-v1"
     description: Reusable evidence-grounded grape description prompt
+
+  region_description:
+    file: region_description_prompt.md
+    renderer: python_format
+    label: "region-guide-v1"
+    description: Reusable evidence-grounded wine-region description prompt

@@ -20,20 +20,28 @@ describe("GrapeDescriptions", () => {
   it("renders every grape and cached description without generating on load", () => {
     render(<GrapeDescriptions grapes={grapes} />);
     expect(screen.getByRole("region", { name: "About the Grapes" })).toBeInTheDocument();
-    expect(screen.getByText("cabernet franc")).toBeInTheDocument();
-    expect(screen.getByText("syrah")).toBeInTheDocument();
+    expect(screen.getByText("About cabernet franc")).toBeInTheDocument();
+    expect(screen.getByText("About syrah")).toBeInTheDocument();
     expect(screen.getByText("Stored grape description.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Regenerate cabernet franc description" })).toBeEnabled();
+    fireEvent.click(screen.getByText("About cabernet franc"));
+    expect(screen.getByText("About cabernet franc").closest("details")).toHaveAttribute("open");
     expect(generateGrapeDescription).not.toHaveBeenCalled();
   });
   it("hides the section when no explicit grapes are linked", () => {
     const { container } = render(<GrapeDescriptions grapes={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
-  it("can defer its visible heading to a parent disclosure", () => {
-    render(<GrapeDescriptions grapes={grapes} showHeading={false} />);
-    expect(screen.getByRole("region", { name: "About the Grapes" })).toBeInTheDocument();
-    expect(screen.queryByText("About the Grapes")).not.toBeInTheDocument();
+  it("gives each linked grape its own independent disclosure and action", () => {
+    render(<GrapeDescriptions grapes={grapes} />);
+    const first = screen.getByText("About cabernet franc").closest("details");
+    const second = screen.getByText("About syrah").closest("details");
+    fireEvent.click(screen.getByText("About cabernet franc"));
+    expect(first).toHaveAttribute("open");
+    expect(second).not.toHaveAttribute("open");
+    expect(screen.getByRole("button", { name: "Regenerate cabernet franc description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate syrah description" })).toBeEnabled();
+    expect(generateGrapeDescription).not.toHaveBeenCalled();
   });
   it("protects a pending request, displays the saved result and refreshes", async () => {
     let resolve!: (result: DescriptionResponse) => void;
@@ -46,6 +54,7 @@ describe("GrapeDescriptions", () => {
     expect(generateGrapeDescription).toHaveBeenCalledExactlyOnceWith(2);
     await act(async () => resolve(generated));
     expect(screen.getByText(generated.description!)).toBeInTheDocument();
+    expect(screen.getByText("About syrah").closest("details")).toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Regenerate syrah description" })).toBeEnabled();
     expect(refresh).toHaveBeenCalledOnce();
   });
@@ -53,6 +62,7 @@ describe("GrapeDescriptions", () => {
     vi.mocked(generateGrapeDescription).mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce(generated);
     render(<GrapeDescriptions grapes={grapes} />);
     const button = screen.getByRole("button", { name: "Regenerate cabernet franc description" });
+    fireEvent.click(screen.getByText("About cabernet franc"));
     fireEvent.click(button);
     expect(await screen.findByRole("alert")).toHaveTextContent("Please retry");
     expect(screen.getByText("Stored grape description.")).toBeInTheDocument();

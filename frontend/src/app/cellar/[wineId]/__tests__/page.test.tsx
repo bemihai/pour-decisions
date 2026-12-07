@@ -6,6 +6,7 @@ import {
   ApiError,
   generateGrapeDescription,
   generateProducerDescription,
+  generateRegionDescription,
   generateWineDescription,
   getWine,
 } from "@/lib/api";
@@ -20,6 +21,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/api")>(),
   generateGrapeDescription: vi.fn(),
   generateProducerDescription: vi.fn(),
+  generateRegionDescription: vi.fn(),
   generateWineDescription: vi.fn(),
   getWine: vi.fn(),
 }));
@@ -159,7 +161,7 @@ describe("wine detail presentation", () => {
     expect(screen.getByText("No longer in cellar")).toBeInTheDocument();
     expect(screen.getByText("No bottles owned")).toBeInTheDocument();
     expect(screen.getByText("You have no personal rating, preference, or tasting note for this wine.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate Description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate wine description" })).toBeEnabled();
   });
 
   it("retains a long wine identity without truncating its accessible name", async () => {
@@ -182,14 +184,40 @@ describe("wine detail presentation", () => {
 
     fireEvent.click(screen.getByText("Read full description"));
     fireEvent.click(screen.getByText("About Representative Producer"));
-    fireEvent.click(screen.getByText("Grapes"));
+    fireEvent.click(screen.getByText("About Representative Region"));
+    fireEvent.click(screen.getByText("About cabernet franc"));
     fireEvent.click(screen.getByText("Technical details"));
 
     expect(screen.getAllByText("A concise wine description.")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Generate Description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Regenerate wine description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate producer description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Regenerate region description" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Generate cabernet franc description" })).toBeEnabled();
+    expect(screen.queryByText("Grapes")).not.toBeInTheDocument();
     expect(generateWineDescription).not.toHaveBeenCalled();
     expect(generateProducerDescription).not.toHaveBeenCalled();
+    expect(generateRegionDescription).not.toHaveBeenCalled();
+    expect(generateGrapeDescription).not.toHaveBeenCalled();
+  });
+
+  it("offers all four missing-description actions without generating on load", async () => {
+    vi.mocked(getWine).mockResolvedValue({
+      ...ownedWine,
+      description: null,
+      producer_description: null,
+      region_description: null,
+      grapes: [{ id: 1, name: "syrah", description: null }],
+    });
+
+    render(await WineDetailPage({ params: Promise.resolve({ wineId: "19" }) }));
+
+    expect(screen.getByRole("button", { name: "Generate wine description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate producer description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate region description" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate syrah description" })).toBeEnabled();
+    expect(generateWineDescription).not.toHaveBeenCalled();
+    expect(generateProducerDescription).not.toHaveBeenCalled();
+    expect(generateRegionDescription).not.toHaveBeenCalled();
     expect(generateGrapeDescription).not.toHaveBeenCalled();
   });
 

@@ -25,6 +25,12 @@ _EXPECTED_PROMPTS: dict[str, dict[str, str]] = {
         "label": "grape-guide-v1",
         "description": "Reusable evidence-grounded grape description prompt",
     },
+    "region_description": {
+        "file": "region_description_prompt.md",
+        "renderer": "python_format",
+        "label": "region-guide-v1",
+        "description": "Reusable evidence-grounded wine-region description prompt",
+    },
     "intelligent_agent_system": {
         "file": "intelligent_agent_system_prompt.md.j2",
         "renderer": "jinja2",

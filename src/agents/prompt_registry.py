@@ -26,6 +26,7 @@ _EXPECTED_PROMPT_SPECS: Mapping[str, tuple[str, PromptRenderer]] = MappingProxyT
         "wine_description": ("wine_description_prompt.md", "python_format"),
         "producer_description": ("producer_description_prompt.md", "python_format"),
         "grape_description": ("grape_description_prompt.md", "python_format"),
+        "region_description": ("region_description_prompt.md", "python_format"),
     }
 )
 

@@ -23,8 +23,8 @@ from pydantic import BaseModel, Field
 from src.agents.llm import load_base_model
 from src.agents.prompt_registry import PromptRegistry, get_prompt_registry
 from src.agents.provenance import ExecutionProvenance, build_description_execution_provenance
-from src.database.models import Grape, Producer, Wine
-from src.database.repository import ProducerRepository, WineRepository
+from src.database.models import Grape, Producer, Region, Wine
+from src.database.repository import ProducerRepository, RegionRepository, WineRepository
 from src.database.repository.grape import GrapeRepository, extract_explicit_grapes
 from src.retrieval import ChromaRetriever, DocumentReranker, HybridRetriever
 from src.utils import (
@@ -113,6 +113,7 @@ class DescriptionService:
         producer_repo: ProducerRepository | None = None,
         prompt_registry: PromptRegistry | None = None,
         grape_repo: GrapeRepository | None = None,
+        region_repo: RegionRepository | None = None,
     ):
         """
         Initialize the description service.
@@ -129,6 +130,7 @@ class DescriptionService:
             wine_repo: Wine repository dependency.
             producer_repo: Producer repository dependency.
             grape_repo: Repository required when generating grape descriptions.
+            region_repo: Repository required when generating region descriptions.
             prompt_registry: Validated prompt registry. The process-cached
                 production registry is used when omitted.
         """
@@ -141,7 +143,9 @@ class DescriptionService:
         self.wine_prompt_record = self.prompt_registry.get("wine_description")
         self.producer_prompt_record = self.prompt_registry.get("producer_description")
         self.grape_prompt_record = self.prompt_registry.get("grape_description")
+        self.region_prompt_record = self.prompt_registry.get("region_description")
         self.grape_repo = grape_repo
+        self.region_repo = region_repo
         self._wine_prompt_template = self.wine_prompt_record.source
         self._producer_prompt_template = self.producer_prompt_record.source
 
@@ -193,6 +197,11 @@ class DescriptionService:
         self.grape_execution_provenance = build_description_execution_provenance(
             entity_type="grape",
             prompt=self.grape_prompt_record,
+            model=self.model,
+        )
+        self.region_execution_provenance = build_description_execution_provenance(
+            entity_type="region",
+            prompt=self.region_prompt_record,
             model=self.model,
         )
 
@@ -507,6 +516,69 @@ class DescriptionService:
             return "Web Search Context:\n" + "\n".join(evidence) if evidence else ""
         except Exception as error:
             logger.warning("Grape web search failed: %s", type(error).__name__)
+            return ""
+
+    async def aget_region_description(self, region: Region, force_regenerate: bool = False) -> str | None:
+        """Generate a reusable region description, retaining cached text on failure."""
+        if region.description and not force_regenerate:
+            return region.description
+        if self.region_repo is None:
+            raise ValueError("Region descriptions require an explicit region_repo")
+        try:
+            with self._start_description_span("region", region.id):
+                region_name = region.primary_name
+                if region.secondary_name:
+                    region_name = f"{region.primary_name} - {region.secondary_name}"
+                query = f"{region_name} {region.country} wine region grapes styles climate"
+                context = ""
+                if self.use_rag_context and self.retriever:
+                    chunks = await self._aretrieve_context(query, self.max_context_chunks)
+                    qualifying = [
+                        chunk
+                        for chunk in (chunks or [])
+                        if self._contains_normalized_phrase(
+                            str(chunk.get("document", chunk.get("content", ""))), region.primary_name
+                        )
+                    ]
+                    context = self._format_context_section(qualifying)
+                if not context and self.use_web_search:
+                    context = await asyncio.to_thread(self._get_region_web_search_context, region, query)
+                if not context:
+                    logger.warning("No qualifying evidence for region ID %s", region.id)
+                    return None
+                prompt = self.region_prompt_record.source.format(
+                    region_name=region_name, country=region.country, context_section=context
+                )
+                description = await self._agenerate_with_llm(prompt)
+                if not description:
+                    return None
+                saved = await asyncio.to_thread(self.region_repo.update_description, region.id, description)
+                if not saved:
+                    raise RuntimeError("Region description update failed")
+                region.description = description
+                return description
+        except Exception as error:
+            logger.error("Region description generation failed: %s", type(error).__name__)
+            return None
+
+    def _get_region_web_search_context(self, region: Region, query: str) -> str:
+        """Fetch one cached web fallback with evidence naming the region."""
+        if not self._web_search_available:
+            return ""
+        try:
+            if self._web_search_engine is None:
+                from src.services.web_search import WineWebSearchEngine
+
+                self._web_search_engine = WineWebSearchEngine()
+            results = self._web_search_engine.search(query, search_type="general", max_results=3)
+            evidence = []
+            for result in results:
+                text = ": ".join(str(result.get(key, "")).strip() for key in ("title", "snippet"))
+                if self._contains_normalized_phrase(text, region.primary_name):
+                    evidence.append(text)
+            return "Web Search Context:\n" + "\n".join(evidence) if evidence else ""
+        except Exception as error:
+            logger.warning("Region web search failed: %s", type(error).__name__)
             return ""
 
     def generate_batch(

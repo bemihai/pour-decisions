@@ -23,7 +23,9 @@ from src.agents.prompt_registry import (
 )
 from src.agents.tools.registry import ToolDefinition, ToolSelectionSnapshot
 
-ExecutionMode = Literal["intelligent", "rag", "description_wine", "description_producer", "description_grape"]
+ExecutionMode = Literal[
+    "intelligent", "rag", "description_wine", "description_producer", "description_grape", "description_region"
+]
 ModelRole = Literal["planning", "generation"]
 ModelProvider = Literal["ollama", "unknown"]
 
@@ -486,7 +488,7 @@ def build_rag_execution_provenance(
 
 def build_description_execution_provenance(
     *,
-    entity_type: Literal["wine", "producer", "grape"],
+    entity_type: Literal["wine", "producer", "grape", "region"],
     prompt: PromptRecord,
     model: BaseChatModel,
 ) -> ExecutionProvenance:
@@ -495,6 +497,7 @@ def build_description_execution_provenance(
         "wine": "description_wine",
         "producer": "description_producer",
         "grape": "description_grape",
+        "region": "description_region",
     }
     mode = modes[entity_type]
     return build_execution_provenance(
