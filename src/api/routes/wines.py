@@ -290,9 +290,9 @@ async def generate_producer_description(
         wine.producer_id,
     )
 
-    try:
-        from src.agents.description_service import DescriptionService
+    from src.agents.description_service import DescriptionService, InsufficientDescriptionContext
 
+    try:
         service = DescriptionService(
             model=model,
             retriever=retriever,
@@ -318,6 +318,8 @@ async def generate_producer_description(
 
         return DescriptionResponse(success=True, description=description)
 
+    except InsufficientDescriptionContext:
+        return DescriptionResponse(success=False, description=None, error="insufficient_context")
     except HTTPException:
         raise
     except Exception as e:

@@ -56,4 +56,14 @@ describe("wine detail description controls", () => {
     await waitFor(() => expect(screen.getAllByText(generated.description!)).toHaveLength(2));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("keeps cached text with a neutral unavailable message", async () => {
+    vi.mocked(generateWineDescription).mockResolvedValue({ ...generated, success: false, description: null, error: "insufficient_context" });
+    render(<WineDescriptionGenerator wineId={1079} initialDescription="Previously cached description." />);
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate wine description" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Not enough information");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Previously cached description.")).toHaveLength(2);
+    expect(refresh).not.toHaveBeenCalled();
+  });
 });

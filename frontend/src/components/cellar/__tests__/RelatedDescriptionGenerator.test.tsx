@@ -65,4 +65,14 @@ describe.each(cases)("$name description controls", ({ name, render: renderContro
     await waitFor(() => expect(screen.getByText(generated.description!)).toBeInTheDocument());
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("shows a neutral unavailable state and keeps cached text", async () => {
+    vi.mocked(generate).mockResolvedValue({ ...generated, success: false, description: null, error: "insufficient_context" });
+    render(renderControl("Stored description."));
+    fireEvent.click(screen.getByRole("button", { name: `Regenerate ${name} description` }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Not enough information");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Stored description.")).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+  });
 });

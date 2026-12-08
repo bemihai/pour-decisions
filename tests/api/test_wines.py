@@ -511,6 +511,37 @@ class TestAsyncDescriptionBoundary:
 
     @patch("src.api.routes.wines.ProducerRepository")
     @patch("src.api.routes.wines.WineRepository")
+    def test_producer_without_location_returns_neutral_response(self, mock_wine_cls, mock_producer_cls, client) -> None:
+        """Saved text remains while insufficient producer identity returns HTTP 200."""
+        from src.api.main import app
+
+        wine_repo = MagicMock()
+        wine_repo.get_by_id.return_value = _make_wine(description=None)
+        mock_wine_cls.return_value = wine_repo
+        producer_repo = MagicMock()
+        producer_repo.get_by_id.return_value = Producer(
+            id=10, name="Domaine Test", country=None, region=None, description="Stored description."
+        )
+        mock_producer_cls.return_value = producer_repo
+        model = MagicMock()
+        model.ainvoke = AsyncMock()
+        app.state.cloud_model = model
+        app.state.retriever = None
+        app.state.reranker = None
+
+        response = client.post(
+            "/api/wines/1/producer-description", json={"use_rag_context": False, "use_web_search": False}
+        )
+
+        assert response.status_code == 200
+        assert response.json()["success"] is False
+        assert response.json()["description"] is None
+        assert response.json()["error"] == "insufficient_context"
+        model.ainvoke.assert_not_called()
+        producer_repo.update.assert_not_called()
+
+    @patch("src.api.routes.wines.ProducerRepository")
+    @patch("src.api.routes.wines.WineRepository")
     def test_model_failure_returns_redacted_502_without_retry(
         self,
         mock_wine_cls,

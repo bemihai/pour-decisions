@@ -6,7 +6,7 @@ from typing import Union
 from fastapi import APIRouter, Depends, HTTPException
 from langchain_core.language_models import BaseChatModel
 
-from src.agents.description_service import DescriptionService
+from src.agents.description_service import DescriptionService, InsufficientDescriptionContext
 from src.api.dependencies import get_description_model, get_reranker, get_retriever
 from src.api.schemas.wines import DescriptionRequest, DescriptionResponse
 from src.database.repository import ProducerRepository, WineRepository
@@ -50,6 +50,8 @@ async def generate_grape_description(
                 "then retry. Any previous description has been kept.",
             )
         return DescriptionResponse(success=True, description=description)
+    except InsufficientDescriptionContext:
+        return DescriptionResponse(success=False, description=None, error="insufficient_context")
     except HTTPException:
         raise
     except Exception as error:

@@ -19,14 +19,20 @@ export default function WineDescriptionGenerator({ wineId, initialDescription }:
   const [description, setDescription] = useState(initialDescription);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   async function handleGenerate() {
     if (pending.current) return;
     pending.current = true;
     setIsGenerating(true);
     setError(null);
+    setUnavailable(false);
     try {
       const result = await generateWineDescription(wineId);
+      if (result.error === "insufficient_context") {
+        setUnavailable(true);
+        return;
+      }
       if (!result.success || !result.description) throw new Error("No description returned");
       setDescription(result.description);
       router.refresh();
@@ -63,6 +69,7 @@ export default function WineDescriptionGenerator({ wineId, initialDescription }:
           <p className="text-sm text-muted-foreground">No description available yet.</p>
         )}
         {error && <p role="alert" className="type-caption mt-2 text-destructive">{error}</p>}
+        {unavailable && <p role="status" className="type-caption mt-2 text-muted-foreground">Not enough information is available to describe this wine.</p>}
       </CardContent>
     </>
   );

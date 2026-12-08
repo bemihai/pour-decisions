@@ -88,12 +88,14 @@ def test_missing_grape_and_generation_failure(api: tuple) -> None:
 
 
 def test_disabled_context_options_do_not_call_external_boundaries(api: tuple) -> None:
-    """The request honors both context switches without silently generating unsupported text."""
+    """Disabled evidence sources still permit one qualified model attempt."""
     client, repo, model, retriever = api
     grape_id = repo.get_by_wine(2)[0].id
     response = client.post(
         f"/api/grapes/{grape_id}/description", json={"use_rag_context": False, "use_web_search": False}
     )
-    assert response.status_code == 502
-    model.ainvoke.assert_not_called()
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    model.ainvoke.assert_awaited_once()
+    assert "Use general-knowledge fallback" in model.ainvoke.await_args.args[0]
     retriever.aretrieve.assert_not_called()

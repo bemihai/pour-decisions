@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage
 from src.api.dependencies import get_description_model, get_reranker, get_retriever
 from src.api.routes import regions, wines
 from src.database.db import get_db_connection, initialize_database
+from src.database.models import Region
 from src.database.repository import BottleRepository, ProducerRepository, RegionRepository, WineRepository
 from src.database.repository.grape import GrapeRepository
 
@@ -81,12 +82,32 @@ def test_unknown_region_and_failed_regeneration_preserve_cache(api: tuple) -> No
 
 
 def test_context_options_and_repository_missing_id(api: tuple) -> None:
-    """No context means no model call; updates never create missing records."""
+    """Disabled context uses one model call; updates never create missing records."""
     client, repository, region_id, model, retriever = api
     response = client.post(
         f"/api/regions/{region_id}/description", json={"use_rag_context": False, "use_web_search": False}
     )
-    assert response.status_code == 502
-    model.ainvoke.assert_not_called()
+    assert response.status_code == 200
+    assert response.json()["success"] is True
+    model.ainvoke.assert_awaited_once()
+    assert "Use general-knowledge fallback" in model.ainvoke.await_args.args[0]
     retriever.aretrieve.assert_not_called()
     assert repository.update_description(999, "Impossible") is False
+
+
+def test_insufficient_identity_returns_neutral_response(api: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An ambiguous region retains saved text and never calls the model."""
+    client, repository, region_id, model, _ = api
+    monkeypatch.setattr(
+        repository,
+        "get_by_id",
+        lambda _id: Region(id=region_id, primary_name="Puglia", country="", description="Stored description."),
+    )
+    response = client.post(
+        f"/api/regions/{region_id}/description", json={"use_rag_context": False, "use_web_search": False}
+    )
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert response.json()["description"] is None
+    assert response.json()["error"] == "insufficient_context"
+    model.ainvoke.assert_not_called()

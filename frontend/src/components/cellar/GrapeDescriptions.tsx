@@ -15,14 +15,20 @@ function GrapeDescription({ grape }: { grape: GrapeDetail }) {
   const [description, setDescription] = useState(grape.description);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   async function handleGenerate() {
     if (pending.current) return;
     pending.current = true;
     setIsGenerating(true);
     setError(null);
+    setUnavailable(false);
     try {
       const result = await generateGrapeDescription(grape.id);
+      if (result.error === "insufficient_context") {
+        setUnavailable(true);
+        return;
+      }
       if (!result.success || !result.description) {
         throw new Error("No description returned");
       }
@@ -56,6 +62,7 @@ function GrapeDescription({ grape }: { grape: GrapeDetail }) {
         </div>
       </div>
       {error && <p role="alert" className="type-caption pb-4 text-destructive">{error}</p>}
+      {unavailable && <p role="status" className="type-caption pb-4 text-muted-foreground">Not enough information is available to describe this grape.</p>}
     </div>
   );
 }

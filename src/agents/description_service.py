@@ -83,6 +83,10 @@ class WineAnalysis(BaseModel):
     drink_to_year: int | None = Field(None, description="Year the wine is past its peak (absolute year)")
 
 
+class InsufficientDescriptionContext(Exception):
+    """The stored identity cannot support a safe general-knowledge description."""
+
+
 class DescriptionService:
     """
     Service for generating and caching LLM descriptions for wines and producers.
@@ -401,8 +405,9 @@ class DescriptionService:
                 query = self._build_producer_search_query(producer)
                 context_section = self._build_producer_context_section(query, producer)
                 if not context_section:
-                    logger.warning("No qualifying evidence for producer ID %s", producer.id)
-                    return None
+                    if not (self._usable_identity(producer.country) or self._usable_identity(producer.region)):
+                        raise InsufficientDescriptionContext("Producer location is unknown")
+                    logger.info("Using general-knowledge description fallback for producer ID %s", producer.id)
 
                 prompt = self._format_producer_prompt(producer, context_section)
 
@@ -414,6 +419,8 @@ class DescriptionService:
                 logger.warning(f"Failed to generate description for producer ID {producer.id}")
                 return None
 
+        except InsufficientDescriptionContext:
+            raise
         except Exception as e:
             logger.error("Error generating producer description: %s", type(e).__name__)
             return None
@@ -438,8 +445,9 @@ class DescriptionService:
                 query = self._build_producer_search_query(producer)
                 context_section = await self._abuild_producer_context_section(query, producer)
                 if not context_section:
-                    logger.warning("No qualifying evidence for producer ID %s", producer.id)
-                    return None
+                    if not (self._usable_identity(producer.country) or self._usable_identity(producer.region)):
+                        raise InsufficientDescriptionContext("Producer location is unknown")
+                    logger.info("Using general-knowledge description fallback for producer ID %s", producer.id)
 
                 prompt = self._format_producer_prompt(producer, context_section)
                 description = await self._agenerate_with_llm(prompt)
@@ -450,6 +458,8 @@ class DescriptionService:
                 logger.warning(f"Failed to generate description for producer ID {producer.id}")
                 return None
 
+        except InsufficientDescriptionContext:
+            raise
         except Exception as e:
             logger.error("Error generating producer description: %s", type(e).__name__)
             return None
@@ -483,9 +493,14 @@ class DescriptionService:
                 if not context and self.use_web_search:
                     context = await asyncio.to_thread(self._get_grape_web_search_context, grape, query)
                 if not context:
-                    logger.warning("No qualifying evidence for grape ID %s", grape.id)
-                    return None
-                prompt = self.grape_prompt_record.source.format(grape_name=grape.name, context_section=context)
+                    if not self._usable_identity(grape.name):
+                        raise InsufficientDescriptionContext("Grape name is unknown")
+                    logger.info("Using general-knowledge description fallback for grape ID %s", grape.id)
+                prompt = self.grape_prompt_record.source.format(
+                    grape_name=grape.name,
+                    context_section=context
+                    or "No qualifying grape evidence is available. Use general-knowledge fallback.",
+                )
                 description = await self._agenerate_with_llm(prompt)
                 if not description:
                     return None
@@ -494,6 +509,8 @@ class DescriptionService:
                     raise RuntimeError("Grape description update failed")
                 grape.description = description
                 return description
+        except InsufficientDescriptionContext:
+            raise
         except Exception as error:
             logger.error("Grape description generation failed: %s", type(error).__name__)
             return None
@@ -544,10 +561,14 @@ class DescriptionService:
                 if not context and self.use_web_search:
                     context = await asyncio.to_thread(self._get_region_web_search_context, region, query)
                 if not context:
-                    logger.warning("No qualifying evidence for region ID %s", region.id)
-                    return None
+                    if not self._usable_identity(region.primary_name) or not self._usable_identity(region.country):
+                        raise InsufficientDescriptionContext("Region name or country is unknown")
+                    logger.info("Using general-knowledge description fallback for region ID %s", region.id)
                 prompt = self.region_prompt_record.source.format(
-                    region_name=region_name, country=region.country, context_section=context
+                    region_name=region_name,
+                    country=region.country,
+                    context_section=context
+                    or "No qualifying region evidence is available. Use general-knowledge fallback.",
                 )
                 description = await self._agenerate_with_llm(prompt)
                 if not description:
@@ -557,6 +578,8 @@ class DescriptionService:
                     raise RuntimeError("Region description update failed")
                 region.description = description
                 return description
+        except InsufficientDescriptionContext:
+            raise
         except Exception as error:
             logger.error("Region description generation failed: %s", type(error).__name__)
             return None
@@ -949,13 +972,19 @@ class DescriptionService:
             or "No qualifying wine-specific evidence is available. Use general-knowledge fallback.",
         )
 
+    @staticmethod
+    def _usable_identity(value: str | None) -> bool:
+        """Reject absent and placeholder identity fields before fallback generation."""
+        return bool(value and value.strip() and value.strip().casefold() not in {"unknown", "n/a", "none"})
+
     def _format_producer_prompt(self, producer: Producer, context_section: str) -> str:
         """Format the registered producer prompt for sync and async generation."""
         return self._producer_prompt_template.format(
             producer_name=producer.name or "Unknown",
             country=producer.country or "Unknown",
             region=producer.region or "Unknown",
-            context_section=context_section,
+            context_section=context_section
+            or "No qualifying producer evidence is available. Use general-knowledge fallback.",
         )
 
     @staticmethod

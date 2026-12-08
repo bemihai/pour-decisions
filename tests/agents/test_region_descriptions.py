@@ -6,8 +6,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from langchain_core.messages import AIMessage
 
-from src.agents.description_service import DescriptionService
+from src.agents.description_service import DescriptionService, InsufficientDescriptionContext
 from src.database.db import initialize_database
+from src.database.models import Region
 from src.database.repository import RegionRepository
 
 
@@ -59,7 +60,16 @@ async def test_generation_cache_regeneration_and_provenance(setup_service: tuple
     assert retriever.aretrieve.await_count == 2
 
 
-@pytest.mark.parametrize("failure", ["model", "empty", "unrelated", "retrieval", "save"])
+async def test_region_without_country_is_unavailable_without_model_call(setup_service: tuple) -> None:
+    """A region name alone does not determine its country or wine context."""
+    service, _, _, model, _ = setup_service
+    service.use_rag_context = False
+    with pytest.raises(InsufficientDescriptionContext):
+        await service.aget_region_description(Region(id=12, primary_name="Puglia", country=""))
+    model.ainvoke.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["model", "empty", "save"])
 async def test_failure_retains_cached_description(
     setup_service: tuple, failure: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -80,8 +90,28 @@ async def test_failure_retains_cached_description(
     assert await service.aget_region_description(region, force_regenerate=True) is None
     assert region.description == "Previously cached description"
     assert repository.get_by_id(region_id).description == "Previously cached description"
-    if failure in {"unrelated", "retrieval"}:
-        model.ainvoke.assert_not_awaited()
+
+
+@pytest.mark.parametrize("source", ["absent", "rejected", "failed", "disabled"])
+async def test_missing_evidence_uses_one_fallback(setup_service: tuple, source: str) -> None:
+    """Region fallback excludes rejected evidence and persists one result."""
+    service, repository, region_id, model, retriever = setup_service
+    region = repository.get_by_id(region_id)
+    if source == "rejected":
+        retriever.aretrieve.return_value = [{"document": "Bordeaux wine", "distance": 0.1}]
+    elif source == "failed":
+        retriever.aretrieve.side_effect = RuntimeError("unavailable")
+    elif source == "disabled":
+        service.use_rag_context = False
+    else:
+        retriever.aretrieve.return_value = []
+    model.ainvoke.return_value = AIMessage(content="Based on general knowledge, Puglia may make red wine.")
+    assert await service.aget_region_description(region) == model.ainvoke.return_value.content
+    model.ainvoke.assert_awaited_once()
+    assert repository.get_by_id(region_id).description == model.ainvoke.return_value.content
+    prompt = model.ainvoke.await_args.args[0]
+    assert "Use general-knowledge fallback" in prompt
+    assert "Bordeaux wine" not in prompt
 
 
 async def test_web_fallback_requires_matching_region(setup_service: tuple) -> None:
@@ -93,10 +123,11 @@ async def test_web_fallback_requires_matching_region(setup_service: tuple) -> No
     engine = MagicMock()
     engine.search.return_value = [{"title": "Bordeaux", "snippet": "Unrelated wine region"}]
     service._web_search_engine = engine
-    assert await service.aget_region_description(repository.get_by_id(region_id)) is None
-    model.ainvoke.assert_not_awaited()
+    assert await service.aget_region_description(repository.get_by_id(region_id), force_regenerate=True)
+    assert model.ainvoke.await_count == 1
+    assert "Bordeaux" not in model.ainvoke.await_args.args[0]
     engine.search.return_value = [{"title": "Puglia", "snippet": "Puglia produces wine in Italy."}]
-    assert await service.aget_region_description(repository.get_by_id(region_id))
+    assert await service.aget_region_description(repository.get_by_id(region_id), force_regenerate=True)
     engine.search.assert_called_with(
         "Puglia - Puglia IGT Italy wine region grapes styles climate", search_type="general", max_results=3
     )
