@@ -331,6 +331,33 @@ class BottleRepository:
             logger.debug(f"Updated bottle ID: {bottle.id}")
             return True
 
+    def delete_missing_cellartracker_bottles(self, inventory_barcodes: set[str]) -> int:
+        """Remove active CellarTracker bottles absent from a validated snapshot.
+
+        Args:
+            inventory_barcodes: Nonempty set of validated current bottle barcodes.
+
+        Returns:
+            Number of removed bottles. Historical bottles and other sources remain.
+
+        Raises:
+            ValueError: The snapshot is empty and cannot authorize removal.
+        """
+        if not inventory_barcodes:
+            raise ValueError("An empty inventory cannot authorize CellarTracker bottle removal")
+
+        with get_db_connection(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT id, external_bottle_id FROM bottles WHERE source = 'cellar_tracker' AND status = 'in_cellar'"
+            ).fetchall()
+            missing_ids = [(row["id"],) for row in rows if row["external_bottle_id"] not in inventory_barcodes]
+            cursor = conn.executemany(
+                "DELETE FROM bottles WHERE id = ? AND source = 'cellar_tracker' AND status = 'in_cellar'",
+                missing_ids,
+            )
+            conn.commit()
+            return cursor.rowcount
+
     def mark_consumed(self, bottle_id: int, consumed_date: date | None = None) -> bool:
         """
         Mark bottle as consumed.

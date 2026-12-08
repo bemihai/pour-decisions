@@ -85,6 +85,7 @@ class CellarTrackerImporter:
         try:
             logger.info("Step 1/4: Fetching and importing inventory...")
             inventory = self.client.get_inventory()
+            inventory_barcodes = self._validate_inventory_snapshot(inventory)
             self._process_inventory(inventory)
 
             logger.info("Step 2/4: Fetching and importing availability cellar-data...")
@@ -93,7 +94,7 @@ class CellarTrackerImporter:
 
             logger.info("Step 2/3: Fetching and importing bottles (complete history)...")
             bottles = self.client.get_bottles()
-            self._process_bottles(bottles)
+            self._process_bottles(bottles, inventory_barcodes=inventory_barcodes)
 
             logger.info("Step 3/3: Fetching and importing tasting notes...")
             notes = self.client.get_notes()
@@ -101,6 +102,15 @@ class CellarTrackerImporter:
 
             logger.info("Step 4/4: Estimating missing drinking windows (heuristic)...")
             self._estimate_missing_drinking_windows()
+
+            if self.stats["errors"]:
+                error_msg = "CellarTracker processing reported errors; active bottle reconciliation skipped"
+                self.sync_log_repo.complete_sync_log(sync_id, self.stats, "partial", error_msg)
+                logger.warning(error_msg)
+                return self.stats
+
+            removed = self.bottle_repo.delete_missing_cellartracker_bottles(inventory_barcodes)
+            logger.info(f"Removed {removed} CellarTracker bottles absent from current inventory")
 
             self.sync_log_repo.complete_sync_log(sync_id, self.stats, status="success")
             logger.info("Import completed successfully")
@@ -113,6 +123,44 @@ class CellarTrackerImporter:
 
         return self.stats
 
+    @staticmethod
+    def _validate_inventory_snapshot(inventory: List[Dict]) -> set[str]:
+        """Validate inventory identities before authorizing active-bottle removal.
+
+        The client discards export headers, so an empty result cannot establish an
+        empty cellar. Reject it, malformed rows, and duplicate barcodes explicitly.
+
+        Args:
+            inventory: Parsed current inventory returned by the CellarTracker client.
+
+        Returns:
+            Unique current bottle barcodes, preserving leading zeros.
+
+        Raises:
+            ValueError: The snapshot is empty, malformed, or has ambiguous identities.
+        """
+        if not isinstance(inventory, list) or not inventory:
+            raise ValueError("Empty or invalid CellarTracker inventory; existing active bottles preserved")
+
+        required_fields = {"iWine", "Barcode", "Wine", "Type", "Producer", "Country", "Region"}
+        barcodes: set[str] = set()
+        for index, record in enumerate(inventory):
+            if (
+                not isinstance(record, dict)
+                or not required_fields.issubset(record)
+                or None in record
+                or any(value is None for value in record.values())
+            ):
+                raise ValueError(f"Incomplete CellarTracker inventory row {index + 1}; reconciliation skipped")
+            for field in ("iWine", "Barcode", "Wine"):
+                value = record[field]
+                if not isinstance(value, str) or not value.strip() or value != value.strip():
+                    raise ValueError(f"Invalid {field} in CellarTracker inventory row {index + 1}")
+            barcode = record["Barcode"]
+            if barcode in barcodes:
+                raise ValueError(f"Duplicate barcode in CellarTracker inventory row {index + 1}")
+            barcodes.add(barcode)
+        return barcodes
 
     def _process_inventory(self, inventory: List[Dict]):
         """
@@ -233,14 +281,21 @@ class CellarTrackerImporter:
                 f"{result['estimated']} estimated, {result['skipped']} skipped"
             )
         except Exception as e:
-            logger.error(f"Heuristic drinking window estimation failed: {e}")
+            error_msg = f"Heuristic drinking window estimation failed: {e}"
+            logger.error(error_msg)
+            self.stats["errors"].append(error_msg)
 
-    def _process_bottles(self, bottles: List[Dict]):
+    def _process_bottles(self, bottles: List[Dict], inventory_barcodes: set[str] | None = None) -> None:
         """
         Process bottles - Complete bottle lifecycle.
 
         Creates/Updates:
         - Bottle: Complete lifecycle (in_cellar, consumed, gifted, lost)
+
+        Args:
+            bottles: Complete bottle lifecycle records.
+            inventory_barcodes: Validated current inventory for a full sync. Active
+                history records absent from it must not restore deleted bottles.
         """
         logger.info(f"Processing {len(bottles)} bottles from complete lifecycle")
 
@@ -264,6 +319,14 @@ class CellarTrackerImporter:
                 bottle = self._get_bottle_object_from_bottles_record(record, wine_id)
                 barcode = record.get("Barcode")
 
+                if (
+                    inventory_barcodes is not None
+                    and bottle.status == "in_cellar"
+                    and barcode not in inventory_barcodes
+                ):
+                    logger.debug(f"Skipping historical active bottle absent from inventory: {barcode}")
+                    continue
+
                 if existing := self.bottle_repo.get_by_wine_and_external_id(wine_id, barcode):
                     bottle.id = existing.id
                     self.bottle_repo.update(bottle)
@@ -278,7 +341,6 @@ class CellarTrackerImporter:
                 error_msg = f"Error processing bottle {record.get('Barcode')}: {e}"
                 logger.error(error_msg)
                 self.stats["errors"].append(error_msg)
-
 
     def _process_tasting_notes(self, notes: List[Dict]):
         """
@@ -569,4 +631,3 @@ class CellarTrackerImporter:
                 return new_note_entry
 
         return existing_notes
-
