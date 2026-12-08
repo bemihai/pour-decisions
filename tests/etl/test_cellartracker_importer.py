@@ -1,12 +1,14 @@
-"""Tests for CellarTracker tasting-note reconciliation."""
+"""Tests for CellarTracker inventory and tasting-note reconciliation."""
 
+from csv import DictReader
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from sqlite3 import IntegrityError
+from unittest.mock import Mock, patch
 
 import pytest
 
-from src.database import Tasting, Wine, initialize_database
+from src.database import Bottle, Tasting, Wine, get_db_connection, initialize_database
 from src.etl.cellartracker_importer import CellarTrackerImporter
 from src.etl.utils import normalize_cellartracker_wine_type, normalize_wine_type, parse_bool
 
@@ -172,6 +174,243 @@ def _inventory_record(external_id: str, begin: str, end: str) -> dict:
         "BeginConsume": begin,
         "EndConsume": end,
     }
+
+
+def _configure_full_sync(importer: CellarTrackerImporter, inventory: list[dict]) -> None:
+    """Use isolated source snapshots for all normal import stages."""
+    importer.client.get_inventory.return_value = inventory
+    importer.client.get_availability.return_value = []
+    importer.client.get_bottles.return_value = []
+    importer.client.get_notes.return_value = []
+
+
+def _seed_reconciliation_inventory(importer: CellarTrackerImporter) -> tuple[dict, dict]:
+    """Seed the reported missing bottle and one retained bottle."""
+    missing = _inventory_record("deleted-2024", "2025", "2027")
+    missing.update(
+        {
+            "Barcode": "0227618066",
+            "Wine": "Bistritzer Weingarten 1461 Sauvignon Blanc",
+            "Vintage": "2024",
+            "Type": "White",
+        }
+    )
+    retained = _inventory_record("retained", "2025", "2027")
+    importer._process_inventory([missing, retained])
+    assert importer.stats["errors"] == []
+    _configure_full_sync(importer, [retained])
+    return missing, retained
+
+
+def test_full_sync_removes_missing_active_bottles_and_preserves_history(importer: CellarTrackerImporter) -> None:
+    """Snapshot reconciliation is source-specific, history-safe, and repeatable."""
+    missing, retained = _seed_reconciliation_inventory(importer)
+    missing_wine = importer.wine_repo.get_by_external_id(missing["iWine"])
+    retained_wine = importer.wine_repo.get_by_external_id(retained["iWine"])
+    assert missing_wine and retained_wine
+    missing_wine.description = "Preserved wine details"
+    importer.wine_repo.update(missing_wine)
+    missing_bottle = importer.bottle_repo.get_by_wine_and_external_id(missing_wine.id, missing["Barcode"])
+    retained_bottle = importer.bottle_repo.get_by_wine_and_external_id(retained_wine.id, retained["Barcode"])
+    assert missing_bottle and retained_bottle
+    tasting_id = importer.tasting_repo.create(
+        Tasting(wine_id=missing_wine.id, tasting_notes="Preserved tasting history")
+    )
+    preserved_ids = []
+    for status in ("consumed", "gifted", "lost"):
+        preserved_ids.append(
+            importer.bottle_repo.create(
+                Bottle(
+                    wine_id=missing_wine.id,
+                    source="cellar_tracker",
+                    external_bottle_id=f"history-{status}",
+                    status=status,
+                    consumed_date=date(2026, 12, 1),
+                )
+            )
+        )
+    for source in ("manual", "vivino"):
+        preserved_ids.append(
+            importer.bottle_repo.create(
+                Bottle(wine_id=retained_wine.id, source=source, external_bottle_id=f"other-{source}", quantity=2)
+            )
+        )
+    preserved_bottles = [importer.bottle_repo.get_by_id(bottle_id) for bottle_id in preserved_ids]
+    importer.client.get_bottles.return_value = [
+        retained,
+        missing,
+        {**missing, "Barcode": "new-stale-active"},
+        *[{**missing, "Barcode": f"history-{status}"} for status in ("consumed", "gifted", "lost")],
+    ]
+    missing_wine = importer.wine_repo.get_by_id(missing_wine.id)
+    assert missing_wine
+
+    with patch.object(
+        importer.bottle_repo,
+        "delete_missing_cellartracker_bottles",
+        wraps=importer.bottle_repo.delete_missing_cellartracker_bottles,
+    ) as reconcile:
+        for _ in range(2):
+            assert importer.import_all()["errors"] == []
+            assert importer.bottle_repo.get_by_id(missing_bottle.id) is None
+            assert importer.bottle_repo.get_by_id(retained_bottle.id) is not None
+            assert importer.bottle_repo.get_by_wine_and_external_id(missing_wine.id, "new-stale-active") is None
+            assert [importer.bottle_repo.get_by_id(bottle_id) for bottle_id in preserved_ids] == preserved_bottles
+            assert importer.bottle_repo.get_owned_quantity(missing_wine.id) == 0
+            assert importer.bottle_repo.get_total_bottles() == 5
+            assert {row["wine_id"] for row in importer.bottle_repo.get_inventory()} == {retained_wine.id}
+            assert importer.wine_repo.get_by_id(missing_wine.id) == missing_wine
+            tasting = importer.tasting_repo.get_latest_by_wine(missing_wine.id)
+            assert tasting and tasting.id == tasting_id
+            assert tasting.tasting_notes == "Preserved tasting history"
+        assert reconcile.call_count == 2
+
+
+@pytest.mark.parametrize("short_type, status", [("Drank", "consumed"), ("Gift", "gifted"), ("Spoiled", "lost")])
+def test_missing_bottle_with_source_consumption_is_preserved(
+    importer: CellarTrackerImporter, short_type: str, status: str
+) -> None:
+    """A bottle that left inventory through consumption remains in lifecycle history."""
+    missing, _ = _seed_reconciliation_inventory(importer)
+    importer.client.get_bottles.return_value = [
+        {**missing, "BottleState": "0", "ConsumptionDate": "12/1/2026", "ShortType": short_type}
+    ]
+
+    assert importer.import_all()["errors"] == []
+
+    wine = importer.wine_repo.get_by_external_id(missing["iWine"])
+    assert wine
+    bottle = importer.bottle_repo.get_by_wine_and_external_id(wine.id, missing["Barcode"])
+    assert bottle and bottle.status == status
+    assert bottle.consumed_date == date(2026, 12, 1)
+    assert importer.bottle_repo.get_owned_quantity(wine.id) == 0
+
+
+@pytest.mark.parametrize("snapshot", [None, [], {}, "invalid response", [None], [{}]])
+def test_invalid_or_empty_snapshot_preserves_active_bottles(importer: CellarTrackerImporter, snapshot: object) -> None:
+    """Unverifiable snapshots never authorize removing existing active bottles."""
+    _seed_reconciliation_inventory(importer)
+    inventory_before = importer.bottle_repo.get_inventory()
+    importer.client.get_inventory.return_value = snapshot
+
+    assert importer.import_all()["errors"]
+
+    assert importer.bottle_repo.get_inventory() == inventory_before
+    importer.client.get_bottles.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"Barcode": ""},
+        {"Barcode": None},
+        {"Barcode": 123},
+        {"iWine": " "},
+        {"Wine": ""},
+        {"Region": None},
+        {None: ["extra"]},
+    ],
+)
+def test_incomplete_inventory_row_prevents_all_reconciliation(importer: CellarTrackerImporter, change: dict) -> None:
+    """One malformed row blocks removal even when other rows are valid."""
+    missing, retained = _seed_reconciliation_inventory(importer)
+    inventory_before = importer.bottle_repo.get_inventory()
+    importer.client.get_inventory.return_value = [retained, {**missing, **change}]
+
+    assert importer.import_all()["errors"]
+
+    assert importer.bottle_repo.get_inventory() == inventory_before
+
+
+def test_duplicate_snapshot_barcode_preserves_active_bottles(importer: CellarTrackerImporter) -> None:
+    """Duplicate identities make the source snapshot ambiguous."""
+    _, retained = _seed_reconciliation_inventory(importer)
+    importer.client.get_inventory.return_value = [retained, retained]
+
+    assert importer.import_all()["errors"]
+    assert importer.bottle_repo.get_total_bottles() == 2
+
+
+@pytest.mark.parametrize("stage", ["get_inventory", "get_availability", "get_bottles", "get_notes"])
+def test_fetch_failure_never_removes_missing_active_bottles(importer: CellarTrackerImporter, stage: str) -> None:
+    """A failure at any source-fetch stage prevents final reconciliation."""
+    missing, _ = _seed_reconciliation_inventory(importer)
+    getattr(importer.client, stage).side_effect = RuntimeError("Source fetch failed")
+
+    assert importer.import_all()["errors"]
+
+    assert missing["Barcode"] in {row["external_bottle_id"] for row in importer.bottle_repo.get_inventory()}
+    assert importer.bottle_repo.get_total_bottles() == 2
+
+
+@pytest.mark.parametrize("stage", ["inventory", "availability", "bottles", "notes", "heuristic"])
+def test_caught_processing_errors_prevent_reconciliation(
+    importer: CellarTrackerImporter, stage: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Row-level errors and heuristic failures cannot silently authorize removal."""
+    missing, retained = _seed_reconciliation_inventory(importer)
+    if stage == "inventory":
+        importer.client.get_inventory.return_value = [{**retained, "PurchasedCommunity": "invalid"}]
+    elif stage == "availability":
+        importer.client.get_availability.return_value = [{"iWine": retained["iWine"], "Available": "1"}]
+        monkeypatch.setattr(
+            importer.wine_repo, "update_cellar_tracker_available", Mock(side_effect=RuntimeError("Processing failed"))
+        )
+    elif stage == "bottles":
+        importer.client.get_bottles.return_value = [{**retained, "Quantity": "invalid"}]
+    elif stage == "notes":
+        importer.client.get_notes.return_value = [{"iWine": retained["iWine"]}]
+        monkeypatch.setattr(
+            importer.tasting_repo, "upsert_community_data", Mock(side_effect=RuntimeError("Processing failed"))
+        )
+    else:
+        monkeypatch.setattr(
+            importer.wine_repo, "get_without_drinking_window", Mock(side_effect=RuntimeError("Processing failed"))
+        )
+    assert importer.import_all()["errors"]
+
+    assert missing["Barcode"] in {row["external_bottle_id"] for row in importer.bottle_repo.get_inventory()}
+    assert importer.bottle_repo.get_total_bottles() == 2
+    with get_db_connection(importer.db_path) as conn:
+        assert conn.execute("SELECT status FROM sync_log ORDER BY id DESC LIMIT 1").fetchone()[0] == "partial"
+
+
+def test_repository_refuses_unverified_empty_inventory(importer: CellarTrackerImporter) -> None:
+    """The deletion entry point also fails closed for an empty inventory."""
+    _seed_reconciliation_inventory(importer)
+    with pytest.raises(ValueError, match="empty inventory"):
+        importer.bottle_repo.delete_missing_cellartracker_bottles(set())
+    assert importer.bottle_repo.get_total_bottles() == 2
+
+
+def test_reconciliation_removes_no_more_bottles_on_repeat(importer: CellarTrackerImporter) -> None:
+    """The same snapshot removes one missing bottle once and then changes nothing."""
+    _, retained = _seed_reconciliation_inventory(importer)
+    assert importer.bottle_repo.delete_missing_cellartracker_bottles({retained["Barcode"]}) == 1
+    assert importer.bottle_repo.delete_missing_cellartracker_bottles({retained["Barcode"]}) == 0
+
+
+def test_reconciliation_database_failure_rolls_back_all_removals(importer: CellarTrackerImporter) -> None:
+    """A failure partway through deletion cannot leave a partially pruned cellar."""
+    _seed_reconciliation_inventory(importer)
+    with get_db_connection(importer.db_path) as conn:
+        conn.execute(
+            "CREATE TRIGGER reject_second_removal BEFORE DELETE ON bottles "
+            "WHEN OLD.external_bottle_id = 'bottle-retained' "
+            "BEGIN SELECT RAISE(ABORT, 'Deletion failed'); END"
+        )
+        conn.commit()
+    with pytest.raises(IntegrityError, match="Deletion failed"):
+        importer.bottle_repo.delete_missing_cellartracker_bottles({"new-current-bottle"})
+    assert importer.bottle_repo.get_total_bottles() == 2
+
+
+def test_snapshot_validation_accepts_existing_source_fixture(test_data_dir: Path) -> None:
+    """The checked-in CellarTracker export satisfies the snapshot safety checks."""
+    with (test_data_dir / "ct" / "inventory.csv").open(newline="", encoding="utf-8-sig") as source:
+        inventory = list(DictReader(source))
+    barcodes = CellarTrackerImporter._validate_inventory_snapshot(inventory)
+    assert len(barcodes) == len(inventory)
 
 
 def test_manual_window_survives_inventory_sync(importer: CellarTrackerImporter) -> None:
