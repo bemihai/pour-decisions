@@ -70,7 +70,7 @@ async def test_generation_cache_regeneration_and_provenance(setup_service: tuple
     assert "Do not claim that a particular bottle" in prompt
 
 
-@pytest.mark.parametrize("failure", ["llm", "empty", "rag", "unrelated", "save"])
+@pytest.mark.parametrize("failure", ["llm", "empty", "save"])
 async def test_failure_preserves_cache(setup_service: tuple, failure: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """No failed regeneration overwrites the last successful description."""
     service, repo, model, retriever, _ = setup_service
@@ -90,8 +90,27 @@ async def test_failure_preserves_cache(setup_service: tuple, failure: str, monke
     assert await service.aget_grape_description(grape, force_regenerate=True) is None
     assert grape.description == "Previously cached description"
     assert repo.get_by_wine(2)[0].description == "Previously cached description"
-    if failure in {"rag", "unrelated"}:
-        model.ainvoke.assert_not_awaited()
+
+
+@pytest.mark.parametrize("source", ["absent", "rejected", "failed", "disabled"])
+async def test_missing_evidence_uses_one_fallback(setup_service: tuple, source: str) -> None:
+    """Evidence gaps generate once without passing unrelated text as support."""
+    service, repo, model, retriever, _ = setup_service
+    grape = repo.get_by_wine(1)[0]
+    if source == "rejected":
+        retriever.aretrieve.return_value = [{"document": "Chardonnay wine", "distance": 0.1}]
+    elif source == "failed":
+        retriever.aretrieve.side_effect = RuntimeError("unavailable")
+    elif source == "disabled":
+        service.use_rag_context = False
+    else:
+        retriever.aretrieve.return_value = []
+    model.ainvoke.return_value = AIMessage(content="Based on general knowledge, Syrah often makes dark-fruited wines.")
+    assert await service.aget_grape_description(grape) == model.ainvoke.return_value.content
+    model.ainvoke.assert_awaited_once()
+    prompt = model.ainvoke.await_args.args[0]
+    assert "Use general-knowledge fallback" in prompt
+    assert "Chardonnay wine" not in prompt
 
 
 async def test_web_fallback_and_disabled_controls(setup_service: tuple, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -110,7 +129,7 @@ async def test_web_fallback_and_disabled_controls(setup_service: tuple, monkeypa
     engine.search.assert_called_once()
     engine.search.reset_mock()
     service.use_web_search = False
-    assert await service.aget_grape_description(grape, force_regenerate=True) is None
+    assert await service.aget_grape_description(grape, force_regenerate=True)
     engine.search.assert_not_called()
 
     monkeypatch.setenv("TAVILY_API_KEY", "test-key")
@@ -124,12 +143,12 @@ async def test_web_fallback_and_disabled_controls(setup_service: tuple, monkeypa
     )
     assert not disabled.use_web_search
     disabled._web_search_engine = engine
-    assert await disabled.aget_grape_description(grape, force_regenerate=True) is None
+    assert await disabled.aget_grape_description(grape, force_regenerate=True)
     engine.search.assert_not_called()
 
 
-async def test_web_failure_or_unrelated_evidence_never_generates(setup_service: tuple) -> None:
-    """A failed web fallback cannot produce an ungrounded replacement."""
+async def test_web_failure_or_unrelated_evidence_uses_fallback(setup_service: tuple) -> None:
+    """Failed and unrelated web results lead to separate single fallback attempts."""
     service, repo, model, retriever, _ = setup_service
     service.use_web_search = True
     service._web_search_available = True
@@ -137,11 +156,12 @@ async def test_web_failure_or_unrelated_evidence_never_generates(setup_service: 
     engine = MagicMock()
     service._web_search_engine = engine
     engine.search.side_effect = RuntimeError("search unavailable")
-    assert await service.aget_grape_description(repo.get_by_wine(1)[0]) is None
+    assert await service.aget_grape_description(repo.get_by_wine(1)[0])
     engine.search.side_effect = None
     engine.search.return_value = [{"title": "Chardonnay", "snippet": "Unrelated variety"}]
-    assert await service.aget_grape_description(repo.get_by_wine(1)[0]) is None
-    model.ainvoke.assert_not_awaited()
+    assert await service.aget_grape_description(repo.get_by_wine(1)[0], force_regenerate=True)
+    assert model.ainvoke.await_count == 2
+    assert "Chardonnay" not in model.ainvoke.await_args.args[0]
 
 
 async def test_grape_span_carries_its_own_provenance(setup_service: tuple, monkeypatch: pytest.MonkeyPatch) -> None:

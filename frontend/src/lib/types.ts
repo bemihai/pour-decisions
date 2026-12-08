@@ -809,4 +809,5 @@ export interface DescriptionResponse {
   description: string | null;
   drink_from_year: number | null;
   drink_to_year: number | null;
+  error?: string | null;
 }

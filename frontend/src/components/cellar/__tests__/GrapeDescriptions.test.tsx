@@ -79,6 +79,15 @@ describe("GrapeDescriptions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Please retry");
     expect(refresh).not.toHaveBeenCalled();
   });
+  it("keeps cached text with a neutral unavailable message", async () => {
+    vi.mocked(generateGrapeDescription).mockResolvedValue({ ...generated, success: false, description: null, error: "insufficient_context" });
+    render(<GrapeDescriptions grapes={grapes} />);
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate cabernet franc description" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Not enough information");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("Stored grape description.")).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+  });
   it("shows newly refreshed server descriptions", () => {
     const { rerender } = render(<GrapeDescriptions grapes={grapes} />);
     rerender(<GrapeDescriptions grapes={[{ ...grapes[0], description: "Updated on another wine." }]} />);

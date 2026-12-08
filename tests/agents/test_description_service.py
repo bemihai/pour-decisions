@@ -106,6 +106,44 @@ def _producer() -> SimpleNamespace:
     return SimpleNamespace(id=11, description=None, name="Producer", country="Italy", region="Piedmont")
 
 
+async def test_producer_without_location_is_unavailable_without_model_call() -> None:
+    """An unidentified producer cannot acquire invented estate details from fallback."""
+    from src.agents.description_service import InsufficientDescriptionContext
+
+    service, model, _, _, producer_repo = _make_async_service()
+    service.use_rag_context = False
+    producer = _producer()
+    producer.country = None
+    producer.region = None
+    with pytest.raises(InsufficientDescriptionContext):
+        await service.aget_producer_description(producer)
+    model.ainvoke.assert_not_called()
+    producer_repo.update.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["absent", "rejected", "failed", "disabled"])
+async def test_producer_missing_evidence_uses_one_fallback(source: str) -> None:
+    """A known producer location supports one attempt without irrelevant evidence."""
+    retriever = MagicMock()
+    retriever.aretrieve = AsyncMock(return_value=[])
+    service, model, _, _, producer_repo = _make_async_service(retriever)
+    if source == "rejected":
+        retriever.aretrieve.return_value = [{"document": "Unrelated estate in France", "distance": 0.1}]
+    elif source == "failed":
+        retriever.aretrieve.side_effect = RuntimeError("unavailable")
+    elif source == "disabled":
+        service.use_rag_context = False
+    model.ainvoke = AsyncMock(
+        return_value=AIMessage(content="Based on general knowledge, Piedmont often makes red wine.")
+    )
+    producer = _producer()
+    assert await service.aget_producer_description(producer) == model.ainvoke.return_value.content
+    model.ainvoke.assert_awaited_once()
+    assert "Use general-knowledge fallback" in model.ainvoke.await_args.args[0]
+    assert "Unrelated estate" not in model.ainvoke.await_args.args[0]
+    producer_repo.update.assert_called_once()
+
+
 # ---------------------------------------------------------------------------
 # Model selection -- auto-load path (model is None)
 # ---------------------------------------------------------------------------
@@ -531,10 +569,13 @@ class TestAsyncDescriptionService:
         assert "Romania has a long history of winemaking." not in prompt
 
     async def test_irrelevant_web_results_skip_model_and_persistence(self) -> None:
-        """No qualifying evidence fails safely before model or repository I/O."""
+        """Irrelevant web evidence is excluded from one general-knowledge attempt."""
         retriever = MagicMock()
         retriever.aretrieve = AsyncMock(return_value=[])
         service, model, _structured, _wine_repo, producer_repo = _make_async_service(retriever)
+        model.ainvoke = AsyncMock(
+            return_value=AIMessage(content="Based on general knowledge, Piedmont often makes red wine.")
+        )
         service.use_web_search = True
         service._web_search_available = True
         service._web_search_engine = MagicMock()
@@ -546,10 +587,12 @@ class TestAsyncDescriptionService:
             }
         ]
 
-        assert await service.aget_producer_description(_producer()) is None
+        assert await service.aget_producer_description(_producer())
 
-        model.ainvoke.assert_not_called()
-        producer_repo.update.assert_not_called()
+        model.ainvoke.assert_awaited_once()
+        assert "Italian wine history" not in model.ainvoke.await_args.args[0]
+        assert "Use general-knowledge fallback" in model.ainvoke.await_args.args[0]
+        producer_repo.update.assert_called_once()
 
     @pytest.mark.parametrize(
         ("producer_name", "evidence"),
@@ -591,7 +634,7 @@ class TestAsyncDescriptionService:
         service._web_search_engine.search.assert_not_called()
 
     def test_producer_web_search_failure_skips_model_and_persistence(self) -> None:
-        """A producer-search failure cannot fall through to model prior knowledge."""
+        """A producer-search failure uses one qualified fallback attempt."""
         service = _make_service(model=MagicMock(), config=_make_config())
         service.use_rag_context = False
         service.use_web_search = True
@@ -599,10 +642,14 @@ class TestAsyncDescriptionService:
         service._web_search_engine = MagicMock()
         service._web_search_engine.search.side_effect = RuntimeError("provider unavailable")
 
-        assert service.get_producer_description(_producer()) is None
+        service.model.invoke.return_value = AIMessage(
+            content="Based on general knowledge, Piedmont often makes red wine."
+        )
+        assert service.get_producer_description(_producer())
 
-        service.model.invoke.assert_not_called()
-        service.producer_repo.update.assert_not_called()
+        service.model.invoke.assert_called_once()
+        assert "Use general-knowledge fallback" in service.model.invoke.call_args.args[0]
+        service.producer_repo.update.assert_called_once()
 
     def test_wine_query_includes_all_available_identity_fields(self) -> None:
         """RAG and web searches receive the complete available wine identity."""
