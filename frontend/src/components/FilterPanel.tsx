@@ -12,7 +12,7 @@
  *   needed can be hidden via `showLocation`, `showRating`, `showSort`.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 
 import type { FilterOptions, InventoryFilters } from "@/lib/types";
@@ -57,8 +57,10 @@ export interface FilterPanelProps {
   sortOptions?: SortOption[];
   /** Override the initial sort_by value. Defaults to "created_at_desc". */
   defaultSort?: string;
-  /** Compact single-toolbar layout used by the desktop Cellar inventory. */
-  variant?: "default" | "toolbar";
+  /** Compact toolbar layouts used by desktop inventory and tasting history views. */
+  variant?: "default" | "toolbar" | "history-toolbar";
+  /** Controls appended to the history toolbar after filters and the clear action. */
+  toolbarActions?: ReactNode;
   className?: string;
 }
 
@@ -144,6 +146,7 @@ export default function FilterPanel({
   sortOptions = DEFAULT_SORT_OPTIONS,
   defaultSort,
   variant = "default",
+  toolbarActions,
   className,
 }: FilterPanelProps) {
   const initialSort = defaultFilters?.sort_by ?? defaultSort ?? "created_at_desc";
@@ -231,6 +234,107 @@ export default function FilterPanel({
     }, 300);
     return () => clearTimeout(timer);
   }, [searchInput]);
+
+  if (variant === "history-toolbar") {
+    return (
+      <div
+        data-layout="history-toolbar"
+        className={cn("flex flex-wrap items-center gap-2", className)}
+      >
+        <div className="relative basis-full lg:min-w-64 lg:flex-[2_1_20rem] lg:basis-80">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            type="search"
+            aria-label="Search tasting history"
+            placeholder="Search by name, producer, varietal..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            className="pl-8"
+          />
+        </div>
+
+        <SelectFilter
+          placeholder="All Types"
+          value={selects.wine_type}
+          onValueChange={(v) => updateSelect("wine_type", v)}
+          items={options.wine_types}
+          className="w-auto min-w-36 flex-1 lg:flex-[1_1_9rem]"
+        />
+        <SelectFilter
+          placeholder="All Countries"
+          value={selects.country}
+          onValueChange={(v) => updateSelect("country", v)}
+          items={options.countries}
+          className="w-auto min-w-36 flex-1 lg:flex-[1_1_9rem]"
+        />
+        <SelectFilter
+          placeholder="All Producers"
+          value={selects.producer}
+          onValueChange={(v) => updateSelect("producer", v)}
+          items={options.producers}
+          className="w-auto min-w-36 flex-1 lg:flex-[1_1_9rem]"
+        />
+        {showLocation && (
+          <SelectFilter
+            placeholder="All Locations"
+            value={selects.location}
+            onValueChange={(v) => updateSelect("location", v)}
+            items={options.locations}
+            className="w-auto min-w-36 flex-1 lg:flex-[1_1_9rem]"
+          />
+        )}
+
+        {showRating && (
+          <Select
+            value={selects.rating_filter}
+            onValueChange={(v) => updateSelect("rating_filter", v)}
+          >
+            <SelectTrigger className="min-w-36 flex-1 lg:flex-[1_1_9rem]">
+              <SelectValue placeholder="All Ratings" />
+            </SelectTrigger>
+            <SelectContent>
+              {RATING_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+
+        {showSort && (
+          <Select
+            value={selects.sort_by}
+            onValueChange={(v) => updateSelect("sort_by", v)}
+          >
+            <SelectTrigger className="min-w-44 flex-1 lg:flex-[1.25_1_11rem]">
+              <SelectValue placeholder="Sort by..." />
+            </SelectTrigger>
+            <SelectContent>
+              {sortOptions.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+
+        {isFiltered && (
+          <Button
+            variant="ghost"
+            onClick={clearAll}
+            className="h-8 gap-1.5 px-2 text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" />
+            Clear all
+          </Button>
+        )}
+
+        {toolbarActions && <div className="ml-auto flex h-8 shrink-0 items-center">{toolbarActions}</div>}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -357,12 +461,13 @@ interface SelectFilterProps {
   value: string;
   onValueChange: (v: string) => void;
   items: string[];
+  className?: string;
 }
 
-function SelectFilter({ placeholder, value, onValueChange, items }: SelectFilterProps) {
+function SelectFilter({ placeholder, value, onValueChange, items, className }: SelectFilterProps) {
   return (
     <Select value={value} onValueChange={onValueChange}>
-      <SelectTrigger className="w-full">
+      <SelectTrigger className={cn("w-full", className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

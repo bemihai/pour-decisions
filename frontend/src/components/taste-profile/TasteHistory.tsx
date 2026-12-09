@@ -319,47 +319,47 @@ export default function TasteHistory({ initialFilterOptions }: TasteHistoryProps
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Filters + view toggle row */}
-      <div className="flex items-start gap-2">
-        <div className="flex-1">
-          <FilterPanel
-            options={liveFilterOptions}
-            onChange={handleFilterChange}
-            showLocation={false}
-            sortOptions={CONSUMED_SORT_OPTIONS}
-            defaultSort="consumed_date_desc"
-          />
-        </div>
-        {/* 4E.4: View toggle */}
-        <div className="flex shrink-0 items-center rounded-lg border border-border bg-muted/30 p-1 gap-1 mt-0.5">
-          <button
-            onClick={() => setViewMode("cards")}
-            aria-label="Card view"
-            aria-pressed={viewMode === "cards"}
-            className={cn(
-              "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
-              viewMode === "cards"
-                ? "bg-background text-brand-burgundy shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <LayoutList className="size-4" />
-          </button>
-          <button
-            onClick={() => setViewMode("timeline")}
-            aria-label="Timeline view"
-            aria-pressed={viewMode === "timeline"}
-            className={cn(
-              "flex h-8 w-8 items-center justify-center rounded-md transition-colors",
-              viewMode === "timeline"
-                ? "bg-background text-brand-burgundy shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <CalendarDays className="size-4" />
-          </button>
-        </div>
-      </div>
+      {/* Filters + view toggle toolbar */}
+      <FilterPanel
+        options={liveFilterOptions}
+        onChange={handleFilterChange}
+        showLocation={false}
+        sortOptions={CONSUMED_SORT_OPTIONS}
+        defaultSort="consumed_date_desc"
+        variant="history-toolbar"
+        toolbarActions={
+          <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg border border-border bg-muted/30 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode("cards")}
+              aria-label="Card view"
+              aria-pressed={viewMode === "cards"}
+              className={cn(
+                "flex size-7 items-center justify-center rounded-md transition-colors",
+                viewMode === "cards"
+                  ? "bg-background text-brand-burgundy shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <LayoutList className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("timeline")}
+              aria-label="Timeline view"
+              aria-pressed={viewMode === "timeline"}
+              className={cn(
+                "flex size-7 items-center justify-center rounded-md transition-colors",
+                viewMode === "timeline"
+                  ? "bg-background text-brand-burgundy shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <CalendarDays className="size-4" />
+            </button>
+          </div>
+        }
+      />
 
       {/* Results count */}
       {!isLoading && !isError && (
