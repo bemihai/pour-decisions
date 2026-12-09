@@ -313,6 +313,62 @@ async def test_stonewine_regression_refuses_speculation_when_web_is_unavailable(
 
 
 @pytest.mark.asyncio
+async def test_price_request_uses_verified_retail_listing_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A price request should flow through price search and retain sourced currencies."""
+
+    @tool
+    async def search_wine_price(wine_name: str, vintage: int | None = None) -> str:
+        """Return deterministic current retail evidence without a provider call."""
+        return (
+            "[1] Chateau Cantemerle 2020 — EUR 34.90\n"
+            "    Source: https://retailer.example/eu/cantemerle-2020\n"
+            "[2] Chateau Cantemerle 2020 — GBP 31.00\n"
+            "    Source: https://retailer.example/uk/cantemerle-2020"
+        )
+
+    price_plan = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": search_wine_price.name,
+                "args": {"wine_name": "Chateau Cantemerle", "vintage": 2020},
+                "id": "cantemerle-price",
+            }
+        ],
+    )
+    verified_answer = (
+        "Current listings include EUR 34.90 and GBP 31.00.\n\n"
+        "Sources:\n"
+        "https://retailer.example/eu/cantemerle-2020\n"
+        "https://retailer.example/uk/cantemerle-2020"
+    )
+    bound_model = MagicMock()
+    bound_model.ainvoke = AsyncMock(side_effect=[price_plan, AIMessage(content=verified_answer)])
+    llm = MagicMock()
+    llm.bind_tools.return_value = bound_model
+    agent = WineAgent(
+        llm=llm,
+        tool_registry=_registry_from_definitions(
+            monkeypatch,
+            (_tool_definition(search_wine_price, ToolCategory.WEB_SEARCH),),
+        ),
+    )
+
+    result = await agent.ainvoke("Find current prices for Chateau Cantemerle 2020.")
+
+    tool_messages = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert [message.name for message in tool_messages] == ["search_wine_price"]
+    assert "EUR 34.90" in str(tool_messages[0].content)
+    assert "GBP 31.00" in str(tool_messages[0].content)
+    assert result["tools_used"] == ["search_wine_price"]
+    assert result["final_answer"] == verified_answer
+    assert "https://retailer.example/eu/cantemerle-2020" in result["final_answer"]
+    assert "https://retailer.example/uk/cantemerle-2020" in result["final_answer"]
+
+
+@pytest.mark.asyncio
 async def test_compiled_ainvoke_dispatches_sync_and_async_tools_off_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

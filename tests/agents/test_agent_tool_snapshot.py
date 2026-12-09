@@ -1,13 +1,15 @@
 """Tests for construction-time tool snapshots in WineAgent."""
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from langchain_core.messages import AIMessage
+from omegaconf import OmegaConf
 
 from src.agents.prompt_registry import PromptRegistry, RenderedPrompt, get_prompt_registry, sha256_text
 from src.agents.provenance import build_tool_contract_provenance
-from src.agents.tools.registry import ToolRegistry, ToolSelectionSnapshot
+from src.agents.tools.registry import ToolPrerequisite, ToolRegistry, ToolSelectionSnapshot, _PrerequisiteReadiness
 
 
 def _mock_llm() -> MagicMock:
@@ -62,6 +64,37 @@ def test_agent_binds_exactly_one_registry_snapshot(monkeypatch: pytest.MonkeyPat
     registry.select.assert_called_once_with(extended=True)
     llm.bind_tools.assert_called_once_with(agent.tools)
     assert agent.execution_provenance.tools == build_tool_contract_provenance(agent.tool_selection_snapshot)
+
+
+def test_checked_in_config_binds_all_web_search_tools_with_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new default agent should bind general, price, and review search when ready."""
+    from src.agents.intelligent.agent import WineAgent
+    from src.agents.tools.catalog import build_tool_registry
+
+    _patch_prompt_loading(monkeypatch)
+    config_path = Path(__file__).resolve().parents[2] / "app_config.yml"
+    registry = build_tool_registry(OmegaConf.load(config_path))
+    original_get_readiness = registry._get_prerequisite_readiness
+
+    def get_readiness(
+        prerequisite: ToolPrerequisite,
+        *,
+        force_refresh: bool = False,
+    ) -> _PrerequisiteReadiness:
+        """Use real web readiness and isolate unrelated local dependencies."""
+        if prerequisite == ToolPrerequisite.WEB_SEARCH_CONFIG:
+            return original_get_readiness(prerequisite, force_refresh=force_refresh)
+        return _PrerequisiteReadiness(prerequisite=prerequisite, available=True)
+
+    monkeypatch.setenv("TAVILY_API_KEY", "configured-for-test")
+    monkeypatch.setattr(registry, "_get_prerequisite_readiness", get_readiness)
+
+    agent = WineAgent(llm=_mock_llm(), tool_registry=registry)
+
+    selected_names = {tool.name for tool in agent.tools}
+    assert {"search_web_for_wine", "search_wine_price", "search_wine_reviews"} <= selected_names
 
 
 def test_agent_can_bind_core_only_snapshot_for_controlled_evaluation(
