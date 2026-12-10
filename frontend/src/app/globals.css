@@ -221,6 +221,12 @@
 }
 
 @layer components {
+  /* Recharts otherwise colors legend text from each series, which can lose
+   * contrast against the card background in one of the two themes. */
+  .recharts-legend-item-text {
+    color: var(--muted-foreground) !important;
+  }
+
   /* Semantic type roles — bundle size, weight, and line-height together.
    * Use these classes on heading/text elements instead of ad-hoc Tailwind utilities.
    *
