@@ -8,7 +8,7 @@ For an explanation of how indexing and retrieval work, see
 
 ## Bootstrap
 
-Local development requires Python 3.11, `uv`, Node.js/npm, and Docker with Compose:
+Local development requires Python 3.12, `uv`, Node.js/npm, and Docker with Compose:
 
 ```bash
 make install

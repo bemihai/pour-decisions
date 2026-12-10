@@ -4,7 +4,7 @@ version = "0.15.0"
 description = "Wine knowledge chatbot, cellar management, and taste profile analysis using LLMs."
 readme = "README.md"
 authors = [{ name = "Mihai Berbec", email = "berbec.mihaita@gmail.com" }]
-requires-python = ">=3.11,<3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "aiosqlite>=0.22.1",
     "cellartracker>=1.1.1",
@@ -26,7 +26,7 @@ dependencies = [
     "plotly>=6.5.0",
     "rank-bm25>=0.2.2",
     "sentence-transformers>=5.2.0",
-    "torch==2.2.2; sys_platform == 'darwin'",
+    "torch",
     "uvicorn[standard]>=0.34.0",
     "tavily-python>=0.7.23",
     "langchain-ollama>=1.1.0",
@@ -52,7 +52,6 @@ chroma = [
     "numpy<2",
     "pdfplumber>=0.11.10",
     "sentence-transformers>=5.2.0",
-    "torch==2.2.2",
     "tqdm>=4.67.1",
 ]
 dev = [

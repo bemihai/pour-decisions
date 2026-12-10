@@ -47,7 +47,7 @@ configuration, runtime controls, and troubleshooting, use the
 
 ## First run
 
-The local development path requires Python 3.11, `uv`, Node.js/npm, and Docker with Compose.
+The local development path requires Python 3.12, `uv`, Node.js/npm, and Docker with Compose.
 
 1. Install dependencies:
 
