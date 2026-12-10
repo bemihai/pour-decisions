@@ -28,7 +28,14 @@ import {
 } from "recharts";
 
 import type { ChartDataResponse } from "@/lib/types";
-import { CHART_ACCENT, RATING_TIER_COLORS, wineTypeRgba } from "@/lib/chart-config";
+import {
+  CHART_ACCENT,
+  DRINKING_WINDOW_COLORS,
+  RATING_TIER_COLORS,
+  RECHARTS_THEME,
+  WINE_AGE_COLORS,
+  wineTypeRgba,
+} from "@/lib/chart-config";
 import ChartCard from "@/components/charts/ChartCard";
 import ChartTooltip from "@/components/charts/ChartTooltip";
 
@@ -36,8 +43,6 @@ import ChartTooltip from "@/components/charts/ChartTooltip";
 // Shared constants — all paired charts share the same height for consistency
 // ---------------------------------------------------------------------------
 
-const TICK = { fontSize: 11, fill: "var(--muted-foreground)" };
-const GRID = "var(--border)";
 const H = 260;         // unified chart height for all paired cards
 const H_HBAR = (items: { name: string }[], perItem = 34) =>
   Math.min(Math.max(H, items.length * perItem + 48), 380);
@@ -85,14 +90,10 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
   }));
 
   // Vintage bar
-  const vintageData = data.vintage_distribution.map((d, i, arr) => {
-    const t = arr.length > 1 ? i / (arr.length - 1) : 0;
-    return {
-      name: String(num(d.vintage)),
-      value: num(d.bottles),
-      fill: `rgba(${Math.round(139 + t * 81)}, ${Math.round(26 + t * 104)}, ${Math.round(26 + t * 74)}, 0.85)`,
-    };
-  });
+  const vintageData = data.vintage_distribution.map((d) => ({
+    name: String(num(d.vintage)),
+    value: num(d.bottles),
+  }));
 
   // Drinking window donut
   const dw = data.drinking_window_wines as Record<string, unknown>;
@@ -101,9 +102,9 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
   const dwAging  = sumBottles(dw.for_aging);
   const dwTotal  = dwReady + dwSoon + dwAging;
   const dwData = [
-    { name: "Ready Now",           value: dwReady, fill: "rgba(67,160,71,0.85)" },
-    { name: "Drink Soon (1-2 yr)", value: dwSoon,  fill: "rgba(255,167,38,0.85)" },
-    { name: "For Aging (3+ yr)",   value: dwAging, fill: "rgba(139,26,26,0.85)" },
+    { name: "Ready Now",           value: dwReady, fill: DRINKING_WINDOW_COLORS.readyNow },
+    { name: "Drink Soon (1-2 yr)", value: dwSoon,  fill: DRINKING_WINDOW_COLORS.drinkSoon },
+    { name: "For Aging (3+ yr)",   value: dwAging, fill: DRINKING_WINDOW_COLORS.forAging },
   ].filter((d) => d.value > 0);
 
   // Wine age snapshot — raw numbers for stat card (2 buckets is too few for a bar chart)
@@ -112,8 +113,7 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
     label: str(d.range),
     value: num(d.bottles),
     pct: ageTotal > 0 ? Math.round((num(d.bottles) / ageTotal) * 100) : 0,
-    color: ["rgba(255,183,77,0.9)", "rgba(255,152,0,0.9)", "rgba(245,124,0,0.9)",
-            "rgba(239,83,80,0.9)", "rgba(191,54,12,0.9)"][i] ?? CHART_ACCENT.secondary,
+    color: WINE_AGE_COLORS[i] ?? CHART_ACCENT.secondary,
   }));
 
   // Rating snapshot — stat card (often only 2-3 tiers, too few for a standalone chart)
@@ -165,7 +165,7 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
                 {wineTypePieData.map((e, i) => <Cell key={i} fill={e.fill} stroke="none" />)}
               </Pie>
               <Tooltip content={<ChartTooltip hideName />} />
-              <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+              <Legend iconType="circle" iconSize={8} wrapperStyle={RECHARTS_THEME.legend} />
             </PieChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -182,7 +182,7 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
                 {dwData.map((e, i) => <Cell key={i} fill={e.fill} stroke="none" />)}
               </Pie>
               <Tooltip content={<ChartTooltip hideName />} />
-              <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+              <Legend iconType="circle" iconSize={8} wrapperStyle={RECHARTS_THEME.legend} />
             </PieChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -198,13 +198,11 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
         >
           <ResponsiveContainer width="100%" height={H}>
             <BarChart data={vintageData} margin={{ top: 8, right: 8, bottom: 32, left: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-              <XAxis dataKey="name" tick={{ ...TICK, fontSize: 10 }} angle={-40} textAnchor="end" interval={Math.max(0, Math.floor(vintageData.length / 8) - 1)} />
-              <YAxis tick={TICK} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} vertical={false} />
+              <XAxis dataKey="name" tick={RECHARTS_THEME.smallTick} angle={-40} textAnchor="end" interval={Math.max(0, Math.floor(vintageData.length / 8) - 1)} />
+              <YAxis tick={RECHARTS_THEME.tick} />
               <Tooltip content={<ChartTooltip hideName />} />
-              <Bar dataKey="value" name="Bottles" radius={[3, 3, 0, 0]}>
-                {vintageData.map((e, i) => <Cell key={i} fill={e.fill} />)}
-              </Bar>
+              <Bar dataKey="value" name="Bottles" fill={CHART_ACCENT.primary} radius={[3, 3, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -217,9 +215,9 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
         >
           <ResponsiveContainer width="100%" height={H}>
             <BarChart data={countryData} layout="vertical" margin={{ top: 8, right: 40, bottom: 8, left: yW(countryData, 90) }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} horizontal={false} />
-              <XAxis type="number" tick={TICK} />
-              <YAxis type="category" dataKey="name" tick={TICK} width={yW(countryData, 88)} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} horizontal={false} />
+              <XAxis type="number" tick={RECHARTS_THEME.tick} />
+              <YAxis type="category" dataKey="name" tick={RECHARTS_THEME.tick} width={yW(countryData, 88)} />
               <Tooltip content={<ChartTooltip hideName />} />
               <Bar dataKey="value" name="Bottles" fill={CHART_ACCENT.tertiary} radius={[0, 3, 3, 0]} />
             </BarChart>
@@ -306,9 +304,9 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
         >
           <ResponsiveContainer width="100%" height={H_HBAR(varietalData)}>
             <BarChart data={varietalData} layout="vertical" margin={{ top: 8, right: 40, bottom: 8, left: yW(varietalData) }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} horizontal={false} />
-              <XAxis type="number" tick={TICK} />
-              <YAxis type="category" dataKey="name" tick={TICK} width={yW(varietalData) - 2} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} horizontal={false} />
+              <XAxis type="number" tick={RECHARTS_THEME.tick} />
+              <YAxis type="category" dataKey="name" tick={RECHARTS_THEME.tick} width={yW(varietalData) - 2} />
               <Tooltip content={<ChartTooltip hideName />} />
               <Bar dataKey="value" name="Bottles" fill={CHART_ACCENT.tertiary} radius={[0, 3, 3, 0]} />
             </BarChart>
@@ -323,9 +321,9 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
         >
           <ResponsiveContainer width="100%" height={H_HBAR(regionData, 32)}>
             <BarChart data={regionData} layout="vertical" margin={{ top: 8, right: 40, bottom: 8, left: yW(regionData, 180) }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} horizontal={false} />
-              <XAxis type="number" tick={TICK} />
-              <YAxis type="category" dataKey="name" tick={TICK} width={yW(regionData, 178)} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} horizontal={false} />
+              <XAxis type="number" tick={RECHARTS_THEME.tick} />
+              <YAxis type="category" dataKey="name" tick={RECHARTS_THEME.tick} width={yW(regionData, 178)} />
               <Tooltip content={<ChartTooltip hideName />} />
               <Bar dataKey="value" name="Bottles" fill={CHART_ACCENT.green} radius={[0, 3, 3, 0]} />
             </BarChart>
@@ -348,9 +346,9 @@ export default function CellarStatistics({ data }: CellarStatisticsProps) {
                 <stop offset="95%" stopColor={CHART_ACCENT.secondary} stopOpacity={0.03} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-            <XAxis dataKey="name" tick={{ ...TICK, fontSize: 10 }} angle={-40} textAnchor="end" interval={cellarInterval} />
-            <YAxis tick={TICK} width={32} />
+            <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} vertical={false} />
+            <XAxis dataKey="name" tick={RECHARTS_THEME.smallTick} angle={-40} textAnchor="end" interval={cellarInterval} />
+            <YAxis tick={RECHARTS_THEME.tick} width={32} />
             <Tooltip content={<ChartTooltip hideName />} />
             <Area
               type="monotone"

@@ -5,6 +5,8 @@
  * Recharts' default white-on-gray tooltip.
  */
 
+import { RECHARTS_THEME } from "@/lib/chart-config";
+
 // Recharts passes these as props to the content component.
 export interface ChartTooltipProps {
   active?: boolean;
@@ -37,7 +39,7 @@ export default function ChartTooltip({
         <p className="font-medium text-foreground mb-1">{label}</p>
       )}
       {payload.map((p, i) => {
-        const color = p.fill ?? p.stroke ?? p.color ?? "#888";
+        const color = p.fill ?? p.stroke ?? p.color ?? RECHARTS_THEME.tooltipMarkerFallback;
         const rawValue = p.value;
         const displayValue = formatter ? formatter(rawValue, p.name) : rawValue;
         return (

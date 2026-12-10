@@ -30,7 +30,7 @@ import type {
   VarietalsResponse,
   WineTypesResponse,
 } from "@/lib/types";
-import { CHART_ACCENT, CHART_ACCENT_DIM, wineTypeRgba } from "@/lib/chart-config";
+import { CHART_ACCENT, ratingBucketColor, RECHARTS_THEME, wineTypeRgba } from "@/lib/chart-config";
 import ChartCard from "@/components/charts/ChartCard";
 import ChartTooltip from "@/components/charts/ChartTooltip";
 
@@ -38,8 +38,6 @@ import ChartTooltip from "@/components/charts/ChartTooltip";
 // Shared constants
 // ---------------------------------------------------------------------------
 
-const TICK = { fontSize: 11, fill: "#8a7f77" };
-const GRID = "#e8e2db";
 const H = 260;
 const H_HBAR = (items: { name: string }[], perItem = 32) =>
   Math.min(Math.max(H, items.length * perItem + 48), 380);
@@ -47,20 +45,6 @@ const H_HBAR = (items: { name: string }[], perItem = 32) =>
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** Red → yellow → green gradient for ordered rating buckets. */
-function ratingBucketFill(index: number, total: number): string {
-  const ratio = total > 1 ? index / (total - 1) : 0;
-  if (ratio < 0.33) {
-    return `rgb(244, ${Math.round(67 + (193 - 67) * (ratio / 0.33))}, ${Math.round(54 + (7 - 54) * (ratio / 0.33))})`;
-  }
-  if (ratio < 0.67) {
-    const t = (ratio - 0.33) / 0.34;
-    return `rgb(${Math.round(255 - (255 - 139) * t)}, ${Math.round(193 + (195 - 193) * t)}, ${Math.round(7 + (74 - 7) * t)})`;
-  }
-  const t = (ratio - 0.67) / 0.33;
-  return `rgb(${Math.round(139 - 63 * t)}, ${Math.round(195 - 20 * t)}, ${Math.round(74 + 6 * t)})`;
-}
 
 function VarietalTooltip({
   active,
@@ -126,7 +110,7 @@ export default function TasteAnalytics({
   const ratingBarData = ratingDistribution.buckets.map((b, i, arr) => ({
     name: b.range,
     value: b.count,
-    fill: ratingBucketFill(i, arr.length),
+    fill: ratingBucketColor(i, arr.length),
   }));
 
   // Rating trends (line-first with muted volume bars)
@@ -172,7 +156,7 @@ export default function TasteAnalytics({
                 {wineTypePieData.map((e, i) => <Cell key={i} fill={e.fill} stroke="none" />)}
               </Pie>
               <Tooltip content={<ChartTooltip hideName />} />
-              <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11 }} />
+              <Legend iconType="circle" iconSize={8} wrapperStyle={RECHARTS_THEME.legend} />
             </PieChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -185,9 +169,9 @@ export default function TasteAnalytics({
         >
           <ResponsiveContainer width="100%" height={H}>
             <BarChart data={ratingBarData} margin={{ top: 8, right: 12, bottom: 32, left: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} vertical={false} />
-              <XAxis dataKey="name" tick={{ ...TICK, fontSize: 10 }} angle={-25} textAnchor="end" interval={0} />
-              <YAxis tick={TICK} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} vertical={false} />
+              <XAxis dataKey="name" tick={RECHARTS_THEME.smallTick} angle={-25} textAnchor="end" interval={0} />
+              <YAxis tick={RECHARTS_THEME.tick} />
               <Tooltip content={<ChartTooltip hideName />} />
               <Bar dataKey="value" name="Wines" radius={[3, 3, 0, 0]}>
                 {ratingBarData.map((e, i) => <Cell key={i} fill={e.fill} />)}
@@ -207,23 +191,24 @@ export default function TasteAnalytics({
         >
           <ResponsiveContainer width="100%" height={H}>
             <ComposedChart data={trendData} margin={{ top: 12, right: 32, bottom: 30, left: 32 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} />
               <XAxis
                 dataKey="month"
-                tick={{ ...TICK, fontSize: 10 }}
+                tick={RECHARTS_THEME.smallTick}
                 angle={-30}
                 textAnchor="end"
                 interval={trendInterval}
               />
-              <YAxis yAxisId="left" domain={[0, 100]} tick={TICK} />
-              <YAxis yAxisId="right" orientation="right" tick={TICK} />
+              <YAxis yAxisId="left" domain={[0, 100]} tick={RECHARTS_THEME.tick} />
+              <YAxis yAxisId="right" orientation="right" tick={RECHARTS_THEME.tick} />
               <Tooltip content={<ChartTooltip />} />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
+              <Legend wrapperStyle={RECHARTS_THEME.legend} />
               <Bar
                 yAxisId="right"
                 dataKey="winesTasted"
                 name="Wines Tasted"
-                fill={CHART_ACCENT_DIM.tertiary}
+                fill={CHART_ACCENT.tertiary}
+                fillOpacity={0.3}
                 radius={[2, 2, 0, 0]}
               />
               <Line
@@ -247,9 +232,9 @@ export default function TasteAnalytics({
         >
           <ResponsiveContainer width="100%" height={H_HBAR(varData)}>
             <BarChart data={varData} layout="vertical" margin={{ top: 8, right: 24, bottom: 8, left: varYW }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={GRID} horizontal={false} />
-              <XAxis type="number" tick={TICK} />
-              <YAxis type="category" dataKey="name" tick={TICK} width={varYW - 2} />
+              <CartesianGrid strokeDasharray="3 3" stroke={RECHARTS_THEME.grid} horizontal={false} />
+              <XAxis type="number" tick={RECHARTS_THEME.tick} />
+              <YAxis type="category" dataKey="name" tick={RECHARTS_THEME.tick} width={varYW - 2} />
               <Tooltip content={<VarietalTooltip />} />
               <Bar dataKey="winesTasted" name="Wines Tasted" fill={CHART_ACCENT.tertiary} radius={[0, 3, 3, 0]} />
             </BarChart>

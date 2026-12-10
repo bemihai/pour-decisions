@@ -68,6 +68,19 @@ export const RECHARTS_CONTAINER = {
   aspect: 1.5,
 } as const;
 
+/**
+ * Theme-aware supporting styles shared by every Recharts surface.
+ * CSS variables keep axes, grids, legends, and fallback markers readable in
+ * both light and dark themes without JavaScript theme branching.
+ */
+export const RECHARTS_THEME = {
+  grid: "var(--border)",
+  tick: { fontSize: 11, fill: "var(--muted-foreground)" },
+  smallTick: { fontSize: 10, fill: "var(--muted-foreground)" },
+  legend: { fontSize: 11, color: "var(--muted-foreground)" },
+  tooltipMarkerFallback: "var(--muted-foreground)",
+} as const;
+
 // ---------------------------------------------------------------------------
 // Plotly base layout
 // ---------------------------------------------------------------------------
@@ -101,22 +114,46 @@ export const PLOTLY_LAYOUT_BASE = {
  * TasteAnalytics.
  */
 export const CHART_ACCENT = {
-  primary: `rgba(114, 47, 55, 0.85)`,   // burgundy  (#722F37)
-  secondary: `rgba(196, 154, 108, 0.85)`, // gold      (#C49A6C)
-  tertiary: `rgba(107, 76, 122, 0.85)`,  // purple    (#6B4C7A)
-  green: `rgba(91, 140, 42, 0.85)`,      // green     (#5b8c2a)
-  rose: `rgba(194, 114, 122, 0.85)`,     // rosé      (#C2727A)
+  primary: "var(--chart-1)",
+  secondary: "var(--chart-2)",
+  tertiary: "var(--chart-3)",
+  rose: "var(--chart-4)",
+  green: "var(--chart-5)",
 } as const;
 
-/**
- * Dimmed version of the primary accent (used for secondary series or
- * background fills alongside a highlighted series).
- */
-export const CHART_ACCENT_DIM = {
-  primary: `rgba(114, 47, 55, 0.3)`,
-  secondary: `rgba(196, 154, 108, 0.3)`,
-  tertiary: `rgba(107, 76, 122, 0.3)`,
+// ---------------------------------------------------------------------------
+// Semantic chart colors
+// ---------------------------------------------------------------------------
+
+/** Colors encode drinking readiness and must not follow the decorative theme palette. */
+export const DRINKING_WINDOW_COLORS = {
+  readyNow: "rgba(67,160,71,0.85)",
+  drinkSoon: "rgba(255,167,38,0.85)",
+  forAging: "rgba(139,26,26,0.85)",
 } as const;
+
+/** Ordered young-to-old color scale used by the cellar age breakdown. */
+export const WINE_AGE_COLORS: readonly string[] = [
+  "rgba(255,183,77,0.9)",
+  "rgba(255,152,0,0.9)",
+  "rgba(245,124,0,0.9)",
+  "rgba(239,83,80,0.9)",
+  "rgba(191,54,12,0.9)",
+];
+
+/** Red → yellow → green scale for ordered rating buckets. */
+export function ratingBucketColor(index: number, total: number): string {
+  const ratio = total > 1 ? index / (total - 1) : 0;
+  if (ratio < 0.33) {
+    return `rgb(244, ${Math.round(67 + (193 - 67) * (ratio / 0.33))}, ${Math.round(54 + (7 - 54) * (ratio / 0.33))})`;
+  }
+  if (ratio < 0.67) {
+    const progress = (ratio - 0.33) / 0.34;
+    return `rgb(${Math.round(255 - (255 - 139) * progress)}, ${Math.round(193 + (195 - 193) * progress)}, ${Math.round(7 + (74 - 7) * progress)})`;
+  }
+  const progress = (ratio - 0.67) / 0.33;
+  return `rgb(${Math.round(139 - 63 * progress)}, ${Math.round(195 - 20 * progress)}, ${Math.round(74 + 6 * progress)})`;
+}
 
 // ---------------------------------------------------------------------------
 // Helper: wine type → chart rgba color
