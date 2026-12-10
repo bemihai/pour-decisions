@@ -79,7 +79,7 @@ def test_document_element_rejects_blank_required_fields(field_name: str, overrid
 
 def test_document_extractor_requires_extract_implementation() -> None:
     """The extraction interface should remain abstract until implemented."""
-    with pytest.raises(TypeError, match="abstract method extract"):
+    with pytest.raises(TypeError, match=r"abstract method ['\"]?extract['\"]?"):
         DocumentExtractor()
 
 

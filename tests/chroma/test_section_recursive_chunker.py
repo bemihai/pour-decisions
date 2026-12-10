@@ -42,7 +42,7 @@ def test_chunk_candidate_normalizes_text_and_document_chunker_is_abstract() -> N
     )
 
     assert candidate.text == "Burgundy produces Pinot Noir."
-    with pytest.raises(TypeError, match="abstract method chunk"):
+    with pytest.raises(TypeError, match=r"abstract method ['\"]?chunk['\"]?"):
         DocumentChunker()
 
 
