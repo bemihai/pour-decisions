@@ -1,6 +1,6 @@
 # Pour Decisions - Quick Reference
 
-> **Project version**: 0.15.0 — last verified 2026-12-09.
+> **Project version**: 0.15.0 — last verified 2026-12-10.
 > Canonical operational reference for the current repository.
 
 For an explanation of how indexing and retrieval work, see
@@ -249,12 +249,17 @@ description_generation:
   enable_web_search: true
 
 web_search:
+  default_market: Romania  # used when a price request does not name another country
   auto_fallback: false  # opt-in low-confidence RAG fallback
 ```
 
 Note: DescriptionService and automatic RAG fallback share the cached web-search service and read
 the API key env var name from `web_search.tavily.api_key_env` (default `TAVILY_API_KEY`). Automatic
 fallback fails safe and leaves book results unchanged when the key or provider is unavailable.
+Specialized price searches target `web_search.default_market` unless the user names another market.
+They retain market-specific evidence for 24 hours, accept an explicit refresh request, and expose a
+retail price only when the retailer-page content supports the wine, requested vintage, availability,
+currency, package quantity, and source URL.
 
 ## Tool Registry Diagnostics
 

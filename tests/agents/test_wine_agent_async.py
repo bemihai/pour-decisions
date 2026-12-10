@@ -369,6 +369,59 @@ async def test_price_request_uses_verified_retail_listing_evidence(
 
 
 @pytest.mark.asyncio
+async def test_price_request_does_not_quote_unverified_retail_candidates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent path preserves the tool's explicit refusal to verify a conflicting price."""
+
+    @tool
+    async def search_wine_price(
+        wine_name: str,
+        vintage: int | None = None,
+        market: str | None = None,
+        force_refresh: bool = False,
+    ) -> str:
+        """Return deterministic rejected retailer evidence without exposing a price."""
+        return (
+            "Applied retail market: Romania\n"
+            "No verified current retailer listings found. Do not quote a price from the rejected candidates.\n"
+            "Unverified candidates:\n"
+            "- Smerenie 2022: search snippet conflicts with retailer-page pricing"
+        )
+
+    price_plan = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": search_wine_price.name,
+                "args": {"wine_name": "Smerenie", "vintage": 2022},
+                "id": "smerenie-price",
+            }
+        ],
+    )
+    unverified_answer = "I could not verify a current Smerenie 2022 retail price in the Romanian market.\n\nSources:"
+    bound_model = MagicMock()
+    bound_model.ainvoke = AsyncMock(side_effect=[price_plan, AIMessage(content=unverified_answer)])
+    llm = MagicMock()
+    llm.bind_tools.return_value = bound_model
+    agent = WineAgent(
+        llm=llm,
+        tool_registry=_registry_from_definitions(
+            monkeypatch,
+            (_tool_definition(search_wine_price, ToolCategory.WEB_SEARCH),),
+        ),
+    )
+
+    result = await agent.ainvoke("Find the current price for Smerenie 2022.")
+
+    tool_messages = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert "No verified current retailer listings" in str(tool_messages[0].content)
+    assert "8.49" not in result["final_answer"]
+    assert "159.96" not in result["final_answer"]
+    assert result["final_answer"] == unverified_answer
+
+
+@pytest.mark.asyncio
 async def test_compiled_ainvoke_dispatches_sync_and_async_tools_off_event_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
