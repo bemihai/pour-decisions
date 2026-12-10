@@ -1,6 +1,6 @@
 # Pour Decisions - Quick Reference
 
-> **Project version**: 0.15.0 — last verified 2026-11-03.
+> **Project version**: 0.15.0 — last verified 2026-12-09.
 > Canonical operational reference for the current repository.
 
 For an explanation of how indexing and retrieval work, see
@@ -294,13 +294,15 @@ agents:
           - free
   tool_registry:
     health_check_ttl_seconds: 60
-    enable_web_search_tools: false
+    enable_web_search_tools: true
 ```
 
-`enable_web_search_tools` is an explicit cost-control gate for the intelligent agent. Set it to
-`true` only when agent-initiated Tavily calls are intended; description generation and automatic
-RAG fallback retain their separate controls. A configured API key alone does not enable agent web
-tools. Restart or reconstruct the agent after changing the switch.
+`enable_web_search_tools` allows the intelligent agent to bind the general, price, and review search
+tools when the configured provider credentials are available. The checked-in default is `true`;
+without `TAVILY_API_KEY`, readiness checks keep the tools unavailable and no provider call is made.
+Set the switch to `false` to disable agent-initiated Tavily calls explicitly. Description generation
+and automatic RAG fallback retain their separate controls. Restart or reconstruct the agent after
+changing the switch or credentials so it binds a fresh tool snapshot.
 
 Readiness refreshes do not hot-swap tools on an existing agent. Restart or deliberately reconstruct
 the agent to bind a new snapshot.
