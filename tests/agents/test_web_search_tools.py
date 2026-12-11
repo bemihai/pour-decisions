@@ -14,6 +14,7 @@ from langchain_core.tools import BaseTool
 
 from src.agents.tools.web_search_tools import (
     _format_search_results,
+    _format_verified_price_results,
     search_web_for_wine,
     search_wine_price,
     search_wine_reviews,
@@ -42,6 +43,21 @@ def fake_results() -> list[dict]:
         {"title": "Sassicaia 2019 price", "snippet": "Available from $200", "url": "https://wine-searcher.com/1"},
         {"title": "Buy Sassicaia 2019", "snippet": "Retail $220 per bottle", "url": "https://vivino.com/1"},
     ]
+
+
+def _retail_result(
+    page_content: str | None,
+    *,
+    snippet: str = "Smerenie 2022 available now",
+    title: str = "Smerenie 2022",
+) -> dict:
+    """Return one deterministic candidate with optional retailer-page evidence."""
+    return {
+        "title": title,
+        "snippet": snippet,
+        "url": "https://retailer.ro/smerenie-2022",
+        "page_content": page_content,
+    }
 
 
 @pytest.fixture
@@ -83,6 +99,12 @@ class TestNormalizeQuery:
 
     def test_different_queries_produce_different_hashes(self):
         assert _query_hash("Barolo price") != _query_hash("Amarone review")
+
+    def test_market_and_page_content_shape_cache_identity(self):
+        base = _query_hash("Smerenie price", search_type="price", market="Romania", include_raw_content=True)
+        assert base == _query_hash("Smerenie price", search_type="price", market=" romania ", include_raw_content=True)
+        assert base != _query_hash("Smerenie price", search_type="price", market="France", include_raw_content=True)
+        assert base != _query_hash("Smerenie price", search_type="price", market="Romania")
 
 
 # ---------------------------------------------------------------------------
@@ -265,6 +287,59 @@ class TestFormatSearchResults:
         assert fake_results[0]["snippet"] in out
 
 
+class TestVerifiedPriceResults:
+    def test_exact_vintage_single_bottle_listing(self):
+        results = [_retail_result("Smerenie 2022 is in stock. EUR 39.99 per bottle. Add to cart.")]
+
+        output = _format_verified_price_results(results, "Smerenie", 2022, "Romania")
+
+        assert "Applied retail market: Romania" in output
+        assert "EUR 39.99 per bottle" in output
+        assert "https://retailer.ro/smerenie-2022" in output
+
+    def test_package_total_and_per_bottle_arithmetic(self):
+        results = [_retail_result("Smerenie 2022 is in stock. Box of 4 bottles: €159.96. Add to cart.")]
+
+        output = _format_verified_price_results(results, "Smerenie", 2022, "Romania")
+
+        assert "EUR 159.96 total for 4 bottles (EUR 39.99 per bottle)" in output
+
+    @pytest.mark.parametrize(
+        ("page_content", "reason"),
+        [
+            (None, "retailer-page content is unavailable"),
+            ("Smerenie is in stock. EUR 39.99 per bottle.", "does not support vintage 2022"),
+            (
+                "Smerenie 2022 and Smerenie 2021 are in stock. EUR 39.99 per bottle.",
+                "contains conflicting vintages",
+            ),
+            ("Smerenie 2022 EUR 39.99 per bottle.", "does not support current availability"),
+            ("Smerenie 2022 is in stock. Per bottle. Add to cart.", "does not state an unambiguous price"),
+            ("Smerenie 2022 is in stock. EUR 39.99. Add to cart.", "does not state whether the price"),
+            ("Smerenie 2022 is sold out. EUR 39.99 per bottle.", "marks the offer unavailable"),
+        ],
+    )
+    def test_incomplete_page_evidence_is_rejected(self, page_content, reason):
+        output = _format_verified_price_results([_retail_result(page_content)], "Smerenie", 2022, "Romania")
+
+        assert "No verified current retailer listings found" in output
+        assert reason in output
+        assert "Price:" not in output
+
+    def test_snippet_page_conflict_is_rejected_without_exposing_prices(self):
+        result = _retail_result(
+            "Smerenie 2022 is in stock. Box of 4 bottles: €159.96. Add to cart.",
+            snippet="Smerenie 2022 only EUR 8.49 per bottle",
+            title="Smerenie 2022 EUR 8.49",
+        )
+
+        output = _format_verified_price_results([result], "Smerenie", 2022, "Romania")
+
+        assert "search snippet conflicts with retailer-page pricing" in output
+        assert "8.49" not in output
+        assert "159.96" not in output
+
+
 # ---------------------------------------------------------------------------
 # LangChain tool functions
 # ---------------------------------------------------------------------------
@@ -300,6 +375,37 @@ class TestTools:
         call_args = self.mock_engine.search.call_args
         assert "2018" in call_args[0][0]
 
+    def test_search_wine_price_defaults_to_romania_and_requests_page_content(self):
+        search_wine_price.invoke({"wine_name": "Smerenie", "vintage": 2022})
+
+        self.mock_engine.search.assert_called_once_with(
+            "Smerenie 2022 wine price buy retail Romania",
+            search_type="price",
+            market="Romania",
+            include_raw_content=True,
+            force_refresh=False,
+        )
+
+    def test_search_wine_price_forwards_explicit_market_and_refresh(self):
+        output = search_wine_price.invoke(
+            {"wine_name": "Smerenie", "vintage": 2022, "market": " France ", "force_refresh": True}
+        )
+
+        assert output.startswith("Applied retail market: France")
+        self.mock_engine.search.assert_called_once_with(
+            "Smerenie 2022 wine price buy retail France",
+            search_type="price",
+            market="France",
+            include_raw_content=True,
+            force_refresh=True,
+        )
+
+    def test_search_wine_price_rejects_invalid_market_without_fallback(self):
+        with pytest.raises(ValueError, match="country name"):
+            search_wine_price.invoke({"wine_name": "Smerenie", "market": "Romania/France"})
+
+        self.mock_engine.search.assert_not_called()
+
     def test_search_wine_reviews_appends_review_keywords(self):
         search_wine_reviews.invoke({"wine_name": "Penfolds Grange", "vintage": 2018})
         call_args = self.mock_engine.search.call_args
@@ -330,12 +436,6 @@ class TestTools:
     [
         (search_web_for_wine, {"query": "Barolo"}, "Barolo", {"search_type": "general", "max_results": 5}),
         (
-            search_wine_price,
-            {"wine_name": "Barolo", "vintage": 2019},
-            "Barolo 2019 wine price buy retail",
-            {"search_type": "price"},
-        ),
-        (
             search_wine_reviews,
             {"wine_name": "Barolo", "vintage": 2019, "reviewer": "Vinous"},
             "Barolo 2019 Vinous wine review score rating",
@@ -364,3 +464,22 @@ def test_optional_domain_tool_contract(
         with pytest.raises(RuntimeError, match="provider failed"):
             search_tool.invoke({**arguments, "domain": "vivino.com"})
         engine.search.assert_called_once()
+
+
+def test_price_tool_optional_domain_preserves_market_verification_contract() -> None:
+    """Price-domain restrictions coexist with the default market and page-evidence request."""
+    with patch("src.agents.tools.web_search_tools._get_engine") as get_engine:
+        engine = get_engine.return_value
+        engine.search.return_value = []
+
+        output = search_wine_price.invoke({"wine_name": "Barolo", "vintage": 2019, "domain": " VIVINO.COM. "})
+
+        assert output.startswith("Applied retail market: Romania")
+        engine.search.assert_called_once_with(
+            "Barolo 2019 wine price buy retail Romania",
+            search_type="price",
+            market="Romania",
+            include_raw_content=True,
+            force_refresh=False,
+            domain="vivino.com",
+        )

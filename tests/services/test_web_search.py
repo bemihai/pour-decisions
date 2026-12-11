@@ -5,6 +5,7 @@ import sys
 from unittest.mock import MagicMock
 
 import pytest
+from tavily.errors import BadRequestError
 
 from src.services.web_search import WineWebSearchEngine
 
@@ -60,6 +61,93 @@ def test_provider_result_has_stable_structured_shape(service_config, monkeypatch
     assert engine._search_provider("query", 1) == [
         {"title": "Title", "snippet": "Snippet", "url": "https://example.test/result"}
     ]
+
+
+def test_price_provider_forwards_market_and_returns_page_content(service_config, monkeypatch) -> None:
+    """Price discovery uses Tavily country targeting and same-call retailer-page content."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.return_value = {
+        "results": [
+            {
+                "title": "Smerenie 2022",
+                "content": "Snippet",
+                "raw_content": "Smerenie 2022 is in stock. EUR 39.99 per bottle.",
+                "url": "https://retailer.ro/smerenie-2022",
+            }
+        ]
+    }
+
+    results = engine.search(
+        "Smerenie 2022 wine price buy retail Romania",
+        search_type="price",
+        market="Romania",
+        include_raw_content=True,
+    )
+
+    assert results[0]["page_content"] == "Smerenie 2022 is in stock. EUR 39.99 per bottle."
+    engine._client.search.assert_called_once_with(
+        "Smerenie 2022 wine price buy retail Romania",
+        max_results=5,
+        country="Romania",
+        include_raw_content="markdown",
+    )
+
+
+def test_market_separates_cache_entries_and_refresh_replaces_evidence(service_config, monkeypatch) -> None:
+    """Markets never share cached evidence, while refresh replaces the matching entry."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.side_effect = [
+        {"results": [{"title": "RO old", "content": "Old", "url": "https://retailer.ro/old"}]},
+        {"results": [{"title": "FR", "content": "France", "url": "https://retailer.fr/wine"}]},
+        {"results": [{"title": "RO fresh", "content": "Fresh", "url": "https://retailer.ro/fresh"}]},
+    ]
+
+    romanian = engine.search("wine price", search_type="price", market="Romania")
+    assert engine.search("wine price", search_type="price", market="Romania") == romanian
+    french = engine.search("wine price", search_type="price", market="France")
+    refreshed = engine.search("wine price", search_type="price", market="Romania", force_refresh=True)
+    assert engine.search("wine price", search_type="price", market="Romania") == refreshed
+
+    assert romanian[0]["title"] == "RO old"
+    assert french[0]["title"] == "FR"
+    assert refreshed[0]["title"] == "RO fresh"
+    assert engine._client.search.call_count == 3
+
+
+def test_empty_refresh_replaces_stale_cached_evidence(service_config, monkeypatch) -> None:
+    """An empty refresh cannot leave a disproven cached listing active."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.side_effect = [
+        {"results": [{"title": "Old", "content": "Old", "url": "https://retailer.ro/old"}]},
+        {"results": []},
+    ]
+
+    assert engine.search("wine price", search_type="price", market="Romania")
+    assert engine.search("wine price", search_type="price", market="Romania", force_refresh=True) == []
+    assert engine.search("wine price", search_type="price", market="Romania") == []
+    assert engine._client.search.call_count == 2
+
+
+@pytest.mark.parametrize("market", ["", "Romania/France", "Romania 2026"])
+def test_invalid_market_rejected_before_provider(service_config, monkeypatch, market: str) -> None:
+    """Malformed explicit markets fail instead of silently falling back."""
+    engine = _engine(service_config, monkeypatch)
+
+    with pytest.raises(ValueError, match="country name"):
+        engine.search("wine price", search_type="price", market=market)
+
+    engine._client.search.assert_not_called()
+
+
+def test_provider_rejected_market_has_clear_error(service_config, monkeypatch) -> None:
+    """A provider-rejected country is reported without retrying the default market."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.side_effect = BadRequestError("unsupported country")
+
+    with pytest.raises(ValueError, match="Retail market 'Atlantis' is unsupported or invalid"):
+        engine.search("wine price", search_type="price", market="Atlantis")
+
+    engine._client.search.assert_called_once_with("wine price", max_results=5, country="Atlantis")
 
 
 def test_retrieval_package_import_does_not_initialize_agent_tools() -> None:

@@ -18,6 +18,7 @@ _CACHE_TTL_HOURS: dict[str, int] = {
     "producer": 720,
     "general": 12,
 }
+_RAW_CONTENT_MAX_CHARS = 20_000
 
 _STOP_WORDS = frozenset(
     {
@@ -85,6 +86,16 @@ def normalize_domain(domain: str) -> str:
     return hostname
 
 
+def normalize_market(market: str) -> str:
+    """Normalize a country market without silently accepting malformed input."""
+    normalized = " ".join(market.split())
+    if not normalized or len(normalized) > 80:
+        raise ValueError("Market must be a non-empty country name of at most 80 characters.")
+    if any(not (character.isalpha() or character in " -'") for character in normalized):
+        raise ValueError("Market must be a country name containing only letters, spaces, hyphens, or apostrophes.")
+    return normalized
+
+
 def _url_matches_domain(url: str, domain: str) -> bool:
     """Allow only HTTP URLs on the requested hostname or its subdomains."""
     try:
@@ -98,12 +109,21 @@ def _url_matches_domain(url: str, domain: str) -> bool:
 
 
 def _query_hash(
-    query: str, search_type: str = "general", max_results: int | None = None, domain: str | None = None
+    query: str,
+    search_type: str = "general",
+    max_results: int | None = None,
+    domain: str | None = None,
+    market: str | None = None,
+    include_raw_content: bool = False,
 ) -> str:
     """Hash a normalized query together with cache-affecting parameters."""
     key = f"{_normalize_query(query)}|{search_type}|{max_results}"
     if domain is not None:
         key += f"|domain={normalize_domain(domain)}"
+    if market is not None:
+        key += f"|market={normalize_market(market).casefold()}"
+    if include_raw_content:
+        key += "|raw_content=true"
     return hashlib.sha256(key.encode()).hexdigest()
 
 
@@ -255,13 +275,48 @@ class WineWebSearchEngine:
             "Add a new branch in WineWebSearchEngine._init_client to support it."
         )
 
-    def _search_provider(self, query: str, max_results: int, domain: str | None = None) -> list[dict[str, Any]]:
+    def _search_provider(
+        self,
+        query: str,
+        max_results: int,
+        domain: str | None = None,
+        market: str | None = None,
+        include_raw_content: bool = False,
+    ) -> list[dict[str, Any]]:
         """Execute one provider request and normalize its result dictionaries."""
         if self._provider == "tavily":
-            options = {"include_domains": [domain]} if domain is not None else {}
-            response = self._client.search(query, max_results=max_results, **options)
+            from tavily.errors import BadRequestError
+
+            options: dict[str, Any] = {}
+            if domain is not None:
+                options["include_domains"] = [domain]
+            if market is not None:
+                options["country"] = market
+            if include_raw_content:
+                options["include_raw_content"] = "markdown"
+            try:
+                response = self._client.search(query, max_results=max_results, **options)
+            except BadRequestError as exc:
+                if market is not None:
+                    raise ValueError(f"Retail market '{market}' is unsupported or invalid for Tavily search.") from exc
+                raise
             return [
-                {"title": result["title"], "snippet": result["content"], "url": result["url"]}
+                {
+                    "title": result["title"],
+                    "snippet": result["content"],
+                    "url": result["url"],
+                    **(
+                        {
+                            "page_content": (
+                                result.get("raw_content")[:_RAW_CONTENT_MAX_CHARS]
+                                if isinstance(result.get("raw_content"), str)
+                                else None
+                            )
+                        }
+                        if include_raw_content
+                        else {}
+                    ),
+                }
                 for result in response.get("results", [])
             ]
         return []
@@ -272,22 +327,27 @@ class WineWebSearchEngine:
         search_type: str = "general",
         max_results: int | None = None,
         domain: str | None = None,
+        market: str | None = None,
+        include_raw_content: bool = False,
+        force_refresh: bool = False,
     ) -> list[dict[str, Any]]:
         """Search the web, returning normalized and URL-deduplicated dictionaries."""
         if domain is not None:
             domain = normalize_domain(domain)
+        if market is not None:
+            market = normalize_market(market)
         result_limit = max_results or self._max_results
         ttl = _CACHE_TTL_HOURS.get(search_type, _CACHE_TTL_HOURS["general"])
-        query_hash = _query_hash(query, search_type, result_limit, domain)
+        query_hash = _query_hash(query, search_type, result_limit, domain, market, include_raw_content)
 
-        if self._cache_enabled and self._cache is not None:
+        if self._cache_enabled and self._cache is not None and not force_refresh:
             cached = self._cache.get(query_hash)
             if cached is not None:
                 logger.debug("Web search cache hit: %s", query[:60])
                 return cached
 
         try:
-            results = self._search_provider(query, result_limit, domain)
+            results = self._search_provider(query, result_limit, domain, market, include_raw_content)
         except Exception:
             logger.exception("Unexpected web search provider failure (%s)", self._provider)
             raise
@@ -302,7 +362,7 @@ class WineWebSearchEngine:
                 seen.add(url)
                 unique.append(result)
 
-        if self._cache_enabled and self._cache is not None and unique:
+        if self._cache_enabled and self._cache is not None and (unique or force_refresh):
             self._cache.set(query_hash, query, search_type, unique, ttl)
             self._cache.evict_lru(self._cache_max_entries)
 
