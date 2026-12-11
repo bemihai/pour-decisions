@@ -37,9 +37,38 @@ _PACKAGE_PATTERNS = (
     re.compile(r"(?:box|case|pack|carton)(?:\s+of)?\s+(\d{1,2})\s+bottles?", re.IGNORECASE),
     re.compile(r"(\d{1,2})[ -]bottle\s+(?:box|case|pack|carton)", re.IGNORECASE),
     re.compile(r"(\d{1,2})\s*(?:x|×)\s*\d+(?:[.,]\d+)?\s*(?:ml|cl|l)\b", re.IGNORECASE),
+    re.compile(r"(?:cutie|pachet|bax|carton)(?:\s+de)?\s+(\d{1,2})\s+sticle", re.IGNORECASE),
 )
-_AVAILABLE_MARKERS = ("in stock", "available", "add to cart", "buy now", "order now")
-_UNAVAILABLE_MARKERS = ("out of stock", "sold out", "unavailable", "not available")
+_AVAILABLE_MARKERS = (
+    "in stock",
+    "available",
+    "add to cart",
+    "buy now",
+    "order now",
+    "in stoc",
+    "disponibil",
+    "adauga in cos",
+    "cumpara acum",
+    "comanda",
+)
+_UNAVAILABLE_MARKERS = (
+    "out of stock",
+    "sold out",
+    "unavailable",
+    "not available",
+    "stoc epuizat",
+    "epuizat",
+    "indisponibil",
+    "nu este disponibil",
+)
+_SUPPORTED_SINGLE_BOTTLE_ML = {187, 250, 375, 500, 750, 1000, 1500, 3000}
+_DEPOSIT_MARKERS = ("sgr", "garantie-returnare", "sistemul garantie", "return guarantee")
+_OLD_PRICE_MARKERS = ("pret vechi", "pret initial", "original price", "regular price")
+_CURRENT_PRICE_MARKERS = ("pret actual", "pret curent", "pret redus", "current price", "sale price", "acum")
+_CONDITIONAL_PRICE_PATTERN = re.compile(
+    r"(?:cumparati|cumpara|la achizitia|buy|minimum|minim)[^\d]{0,20}\d{1,2}|\b(?:fiecare|each)\b",
+    re.IGNORECASE,
+)
 
 
 def _normalized_words(value: str) -> set[str]:
@@ -85,17 +114,42 @@ def _parse_amount(value: str) -> Decimal | None:
         return None
 
 
-def _extract_currency_amounts(text: str) -> set[tuple[str, Decimal]]:
-    """Extract explicit, unambiguous currencies and amounts from evidence text."""
+def _extract_product_currency_amounts(text: str) -> set[tuple[str, Decimal]]:
+    """Extract plausible base product prices while excluding explicit secondary amounts."""
     currencies = {"€": "EUR", "£": "GBP", "LEI": "RON"}
-    amounts: set[tuple[str, Decimal]] = set()
-    for match in _CURRENCY_AMOUNT_PATTERN.finditer(text):
-        currency = (match.group("currency_before") or match.group("currency_after")).upper()
+    matches = list(_CURRENCY_AMOUNT_PATTERN.finditer(text))
+    struck_spans = [match.span() for match in re.finditer(r"~~.*?~~", text, re.DOTALL)]
+    base_amounts: set[tuple[str, Decimal]] = set()
+    current_amounts: set[tuple[str, Decimal]] = set()
+
+    for index, match in enumerate(matches):
         amount_text = match.group("amount_after") or match.group("amount_before")
         amount = _parse_amount(amount_text)
-        if amount is not None:
-            amounts.add((currencies.get(currency, currency), amount))
-    return amounts
+        if amount is None:
+            continue
+        currency = (match.group("currency_before") or match.group("currency_after")).upper()
+        evidence = (currencies.get(currency, currency), amount)
+
+        previous_end = matches[index - 1].end() if index > 0 else max(0, match.start() - 80)
+        next_start = matches[index + 1].start() if index + 1 < len(matches) else min(len(text), match.end() + 80)
+        prefix = _normalized_text(text[previous_end : match.start()])
+        suffix = _normalized_text(text[match.end() : next_start])
+        local_context = f"{prefix} {suffix}"
+
+        if any(start <= match.start() < end for start, end in struck_spans):
+            continue
+        if any(marker in local_context for marker in _DEPOSIT_MARKERS):
+            continue
+        if _CONDITIONAL_PRICE_PATTERN.search(prefix) or re.search(r"\b(?:fiecare|each)\b", suffix):
+            continue
+        if any(marker in prefix for marker in _OLD_PRICE_MARKERS):
+            continue
+        if any(marker in prefix for marker in _CURRENT_PRICE_MARKERS):
+            current_amounts.add(evidence)
+        else:
+            base_amounts.add(evidence)
+
+    return current_amounts or base_amounts
 
 
 def _public_retailer_url(url: str) -> bool:
@@ -121,9 +175,21 @@ def _package_quantity(page_content: str) -> tuple[int | None, str | None]:
         for match in pattern.finditer(page_content)
         if int(match.group(1)) > 0
     }
-    per_bottle = bool(re.search(r"(?:per|/)\s*bottle\b|single bottle\b", page_content, re.IGNORECASE))
+    per_bottle = bool(
+        re.search(r"(?:per|/)\s*bottle\b|single bottle\b|(?:per|/)\s*sticla\b|o sticla\b", page_content, re.IGNORECASE)
+    )
     if per_bottle:
         quantities.add(1)
+    if not quantities:
+        volumes_ml: set[int] = set()
+        for amount_text, unit in re.findall(r"(\d+(?:[.,]\d+)?)\s*(ml|cl|l)\b", page_content, re.IGNORECASE):
+            amount = Decimal(amount_text.replace(",", "."))
+            multiplier = {"ml": Decimal("1"), "cl": Decimal("10"), "l": Decimal("1000")}[unit.casefold()]
+            volume_ml = int(amount * multiplier)
+            if volume_ml in _SUPPORTED_SINGLE_BOTTLE_ML:
+                volumes_ml.add(volume_ml)
+        if len(volumes_ml) == 1:
+            quantities.add(1)
     if not quantities:
         return None, "page does not state whether the price is per bottle or for a package"
     if len(quantities) > 1:
@@ -155,17 +221,17 @@ def _validate_retail_price_result(
     if vintage is not None and associated_vintages - {vintage}:
         return None, "retailer page contains conflicting vintages for the requested wine"
 
-    page_casefold = page_content.casefold()
-    if any(marker in page_casefold for marker in _UNAVAILABLE_MARKERS):
+    normalized_page = _normalized_text(page_content)
+    if any(marker in normalized_page for marker in _UNAVAILABLE_MARKERS):
         return None, "retailer page marks the offer unavailable"
-    if not any(marker in page_casefold for marker in _AVAILABLE_MARKERS):
+    if not any(marker in normalized_page for marker in _AVAILABLE_MARKERS):
         return None, "retailer page does not support current availability"
 
     quantity, quantity_error = _package_quantity(page_content)
     if quantity_error is not None or quantity is None:
         return None, quantity_error
 
-    page_amounts = _extract_currency_amounts(page_content)
+    page_amounts = _extract_product_currency_amounts(page_content)
     if not page_amounts:
         return None, "retailer page does not state an unambiguous price and currency"
     if len(page_amounts) > 1:
@@ -174,7 +240,7 @@ def _validate_retail_price_result(
     per_bottle = (total / quantity).quantize(Decimal("0.01"))
 
     snippet = str(result.get("snippet", ""))
-    snippet_amounts = _extract_currency_amounts(snippet)
+    snippet_amounts = _extract_product_currency_amounts(snippet)
     supported_amounts = {(currency, total), (currency, per_bottle)}
     if snippet_amounts and not snippet_amounts.issubset(supported_amounts):
         return None, "search snippet conflicts with retailer-page pricing"
@@ -390,6 +456,9 @@ def search_wine_price(
             market=selected_market,
             include_raw_content=True,
             force_refresh=force_refresh,
+            extract_missing_content=True,
+            candidate_name=wine_name,
+            candidate_vintage=vintage,
             **domain_options,
         )
         return _format_verified_price_results(results, wine_name, vintage, selected_market)

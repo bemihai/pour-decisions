@@ -151,6 +151,9 @@ web_search:
   max_results: 7                        # default results per search
   default_market: Romania               # default retail country for specialized price searches
   auto_fallback: false                  # opt in after Phase 5 checkpoint; external calls add cost and latency
+  price_extraction:
+    max_urls: 3                         # one fallback batch, limited to promising price candidates
+    timeout_seconds: 10                 # preserve room inside the 30-second slow-tool deadline
   cache:
     enabled: true
     max_entries: 1000                   # max cached queries (LRU eviction beyond this)

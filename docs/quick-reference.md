@@ -1,6 +1,6 @@
 # Pour Decisions - Quick Reference
 
-> **Project version**: 0.15.0 — last verified 2026-12-10.
+> **Project version**: 0.15.0 — last verified 2026-12-11.
 > Canonical operational reference for the current repository.
 
 For an explanation of how indexing and retrieval work, see
@@ -251,6 +251,9 @@ description_generation:
 web_search:
   default_market: Romania  # used when a price request does not name another country
   auto_fallback: false  # opt-in low-confidence RAG fallback
+  price_extraction:
+    max_urls: 3  # maximum candidates in the single retailer-page fallback batch
+    timeout_seconds: 10  # extraction deadline within the slow-tool budget
 ```
 
 Note: DescriptionService and automatic RAG fallback share the cached web-search service and read
@@ -260,6 +263,10 @@ Specialized price searches target `web_search.default_market` unless the user na
 They retain market-specific evidence for 24 hours, accept an explicit refresh request, and expose a
 retail price only when the retailer-page content supports the wine, requested vintage, availability,
 currency, package quantity, and source URL.
+When same-call page content is missing, an uncached price search may issue one bounded Tavily
+extraction batch for eligible candidates. Enriched results use the same 24-hour cache, while an
+explicit refresh replaces both search and extraction evidence. Extraction failures remain
+unverified instead of failing the complete price request.
 
 ## Tool Registry Diagnostics
 

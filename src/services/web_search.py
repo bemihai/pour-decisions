@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,31 @@ _CACHE_TTL_HOURS: dict[str, int] = {
     "general": 12,
 }
 _RAW_CONTENT_MAX_CHARS = 20_000
+_FALLBACK_TRANSACTION_CUES = (
+    "price",
+    "pret",
+    "in stock",
+    "in stoc",
+    "available",
+    "disponibil",
+    "add to cart",
+    "adauga in cos",
+    "buy",
+    "cumpara",
+    "order",
+    "comanda",
+    "shop",
+)
+_FALLBACK_UNAVAILABLE_CUES = (
+    "out of stock",
+    "sold out",
+    "unavailable",
+    "not available",
+    "stoc epuizat",
+    "epuizat",
+    "indisponibil",
+)
+_FALLBACK_CURRENCY_PATTERN = re.compile(r"(?:\b(?:ron|lei|eur|usd|gbp)\b|[€£$])", re.IGNORECASE)
 
 _STOP_WORDS = frozenset(
     {
@@ -96,6 +122,32 @@ def normalize_market(market: str) -> str:
     return normalized
 
 
+def _normalized_evidence_text(value: str) -> str:
+    """Return accent-insensitive lowercase text for candidate filtering."""
+    decomposed = unicodedata.normalize("NFKD", value)
+    return "".join(character for character in decomposed if not unicodedata.combining(character)).casefold()
+
+
+def _evidence_words(value: str) -> set[str]:
+    """Return normalized alphanumeric words from search-result evidence."""
+    return set(re.findall(r"[a-z0-9]+", _normalized_evidence_text(value)))
+
+
+def _is_public_http_url(url: str) -> bool:
+    """Return whether a URL uses HTTP(S) and a valid public hostname."""
+    try:
+        parsed = urlsplit(url)
+        return bool(
+            parsed.scheme in {"http", "https"}
+            and parsed.hostname
+            and not parsed.username
+            and not parsed.password
+            and normalize_domain(parsed.hostname)
+        )
+    except ValueError:
+        return False
+
+
 def _url_matches_domain(url: str, domain: str) -> bool:
     """Allow only HTTP URLs on the requested hostname or its subdomains."""
     try:
@@ -115,6 +167,9 @@ def _query_hash(
     domain: str | None = None,
     market: str | None = None,
     include_raw_content: bool = False,
+    extract_missing_content: bool = False,
+    candidate_name: str | None = None,
+    candidate_vintage: int | None = None,
 ) -> str:
     """Hash a normalized query together with cache-affecting parameters."""
     key = f"{_normalize_query(query)}|{search_type}|{max_results}"
@@ -124,6 +179,9 @@ def _query_hash(
         key += f"|market={normalize_market(market).casefold()}"
     if include_raw_content:
         key += "|raw_content=true"
+    if extract_missing_content:
+        normalized_name = " ".join(sorted(_evidence_words(candidate_name or "")))
+        key += f"|fallback_extract=true|candidate={normalized_name}|vintage={candidate_vintage}"
     return hashlib.sha256(key.encode()).hexdigest()
 
 
@@ -250,6 +308,12 @@ class WineWebSearchEngine:
         self._max_results: int = cfg.max_results
         self._cache_enabled: bool = cfg.cache.enabled
         self._cache_max_entries: int = cfg.cache.max_entries
+        self._price_extraction_max_urls = int(cfg.price_extraction.max_urls)
+        self._price_extraction_timeout_seconds = float(cfg.price_extraction.timeout_seconds)
+        if not 1 <= self._price_extraction_max_urls <= 10:
+            raise ValueError("web_search.price_extraction.max_urls must be between 1 and 10.")
+        if self._price_extraction_timeout_seconds <= 0:
+            raise ValueError("web_search.price_extraction.timeout_seconds must be positive.")
 
         self._cache: WebSearchCache | None = None
         if self._cache_enabled:
@@ -321,6 +385,78 @@ class WineWebSearchEngine:
             ]
         return []
 
+    @staticmethod
+    def _eligible_for_price_extraction(
+        result: dict[str, Any],
+        candidate_name: str,
+        candidate_vintage: int | None,
+    ) -> bool:
+        """Return whether a missing-content result warrants bounded extraction cost."""
+        page_content = result.get("page_content")
+        if isinstance(page_content, str) and page_content.strip():
+            return False
+        url = str(result.get("url", ""))
+        if not _is_public_http_url(url):
+            return False
+
+        evidence = f"{result.get('title', '')} {result.get('snippet', '')}"
+        evidence_text = _normalized_evidence_text(evidence)
+        evidence_words = _evidence_words(evidence)
+        identity_words = {word for word in _evidence_words(candidate_name) if len(word) >= 2}
+        if not identity_words or not identity_words.issubset(evidence_words):
+            return False
+        if candidate_vintage is not None and str(candidate_vintage) not in evidence_words:
+            return False
+        if any(cue in evidence_text for cue in _FALLBACK_UNAVAILABLE_CUES):
+            return False
+        return bool(
+            _FALLBACK_CURRENCY_PATTERN.search(evidence)
+            or any(cue in evidence_text for cue in _FALLBACK_TRANSACTION_CUES)
+        )
+
+    def _extract_missing_price_content(
+        self,
+        results: list[dict[str, Any]],
+        candidate_name: str,
+        candidate_vintage: int | None,
+    ) -> None:
+        """Enrich eligible results through one fail-soft provider extraction request."""
+        eligible = [
+            result
+            for result in results
+            if self._eligible_for_price_extraction(result, candidate_name, candidate_vintage)
+        ][: self._price_extraction_max_urls]
+        if not eligible:
+            return
+
+        urls = [str(result["url"]) for result in eligible]
+        try:
+            response = self._client.extract(
+                urls,
+                format="markdown",
+                timeout=self._price_extraction_timeout_seconds,
+            )
+        except Exception:
+            logger.warning("Retailer-page fallback extraction failed for %d candidate(s)", len(urls), exc_info=True)
+            return
+
+        extracted_by_url = {
+            str(item.get("url", "")): item.get("raw_content")
+            for item in response.get("results", [])
+            if isinstance(item, dict)
+        }
+        enriched = 0
+        for result in eligible:
+            raw_content = extracted_by_url.get(str(result["url"]))
+            if isinstance(raw_content, str) and raw_content.strip():
+                result["page_content"] = raw_content[:_RAW_CONTENT_MAX_CHARS]
+                enriched += 1
+        logger.info(
+            "Retailer-page fallback extraction enriched %d/%d candidate(s)",
+            enriched,
+            len(urls),
+        )
+
     def search(
         self,
         query: str,
@@ -330,15 +466,30 @@ class WineWebSearchEngine:
         market: str | None = None,
         include_raw_content: bool = False,
         force_refresh: bool = False,
+        extract_missing_content: bool = False,
+        candidate_name: str | None = None,
+        candidate_vintage: int | None = None,
     ) -> list[dict[str, Any]]:
         """Search the web, returning normalized and URL-deduplicated dictionaries."""
         if domain is not None:
             domain = normalize_domain(domain)
         if market is not None:
             market = normalize_market(market)
+        if extract_missing_content and not candidate_name:
+            raise ValueError("candidate_name is required when fallback extraction is enabled.")
         result_limit = max_results or self._max_results
         ttl = _CACHE_TTL_HOURS.get(search_type, _CACHE_TTL_HOURS["general"])
-        query_hash = _query_hash(query, search_type, result_limit, domain, market, include_raw_content)
+        query_hash = _query_hash(
+            query,
+            search_type,
+            result_limit,
+            domain,
+            market,
+            include_raw_content,
+            extract_missing_content,
+            candidate_name,
+            candidate_vintage,
+        )
 
         if self._cache_enabled and self._cache is not None and not force_refresh:
             cached = self._cache.get(query_hash)
@@ -361,6 +512,9 @@ class WineWebSearchEngine:
             if url not in seen:
                 seen.add(url)
                 unique.append(result)
+
+        if extract_missing_content and candidate_name:
+            self._extract_missing_price_content(unique, candidate_name, candidate_vintage)
 
         if self._cache_enabled and self._cache is not None and (unique or force_refresh):
             self._cache.set(query_hash, query, search_type, unique, ttl)

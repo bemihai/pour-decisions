@@ -70,6 +70,8 @@ def engine_cfg():
     cfg.cache.ttl_hours = 24
     cfg.cache.max_entries = 1000
     cfg.cache.db_path = ":memory:"
+    cfg.price_extraction.max_urls = 3
+    cfg.price_extraction.timeout_seconds = 10
     cfg.tavily.api_key_env = "TAVILY_API_KEY"
     return cfg
 
@@ -105,6 +107,26 @@ class TestNormalizeQuery:
         assert base == _query_hash("Smerenie price", search_type="price", market=" romania ", include_raw_content=True)
         assert base != _query_hash("Smerenie price", search_type="price", market="France", include_raw_content=True)
         assert base != _query_hash("Smerenie price", search_type="price", market="Romania")
+
+    def test_fallback_mode_and_candidate_shape_cache_identity(self):
+        base = _query_hash(
+            "Smerenie 2021 price",
+            search_type="price",
+            include_raw_content=True,
+            extract_missing_content=True,
+            candidate_name="Smerenie",
+            candidate_vintage=2021,
+        )
+
+        assert base != _query_hash("Smerenie 2021 price", search_type="price", include_raw_content=True)
+        assert base != _query_hash(
+            "Smerenie 2021 price",
+            search_type="price",
+            include_raw_content=True,
+            extract_missing_content=True,
+            candidate_name="Smerenie",
+            candidate_vintage=2020,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +326,70 @@ class TestVerifiedPriceResults:
 
         assert "EUR 159.96 total for 4 bottles (EUR 39.99 per bottle)" in output
 
+    def test_romanian_single_bottle_ignores_sgr_deposit(self):
+        results = [
+            _retail_result(
+                "Smerenie 2022. În Stoc. Capacitate 0,75L. 155,00 lei. "
+                "+ 0,50 lei - Sistemul Garanție-Returnare. Adaugă în Coș."
+            )
+        ]
+
+        output = _format_verified_price_results(results, "Smerenie", 2022, "Romania")
+
+        assert "RON 155.00 per bottle" in output
+        assert "0.50" not in output
+
+    def test_minimum_quantity_discount_is_not_the_single_bottle_price(self):
+        results = [
+            _retail_result(
+                "Smerenie 2022. În Stoc. 750 ml. 163,35 RON. "
+                "Cumpărați 6 cu 147,02 RON fiecare. + 0,50 RON garanție SGR. Adaugă în Coș."
+            )
+        ]
+
+        output = _format_verified_price_results(results, "Smerenie", 2022, "Romania")
+
+        assert "RON 163.35 per bottle" in output
+        assert "147.02" not in output
+        assert "0.50" not in output
+
+    def test_explicit_unconditional_sale_price_wins_over_old_price(self):
+        results = [
+            _retail_result("Smerenie 2022 is in stock. 750 ml. Preț redus: 150 RON. Preț vechi: 180 RON. Add to cart.")
+        ]
+
+        output = _format_verified_price_results(results, "Smerenie", 2022, "Romania")
+
+        assert "RON 150.00 per bottle" in output
+        assert "180.00" not in output
+
+    def test_romanian_unavailable_marker_overrides_positive_marker(self):
+        result = _retail_result("Smerenie 2022. În Stoc. Stoc epuizat. 155 RON. 750 ml. Adaugă în Coș.")
+
+        output = _format_verified_price_results([result], "Smerenie", 2022, "Romania")
+
+        assert "marks the offer unavailable" in output
+        assert "Price:" not in output
+
+    def test_unvinpezi_smerenie_out_of_stock_remains_unverified(self):
+        result = _retail_result(
+            "Smerenie 2021. 750ML. 169 lei. Momentan stocul acestui vin este epuizat.",
+            title="SMERENIE 2021 Crama Oprisor",
+        )
+
+        output = _format_verified_price_results([result], "Smerenie", 2021, "Romania")
+
+        assert "marks the offer unavailable" in output
+        assert "Price:" not in output
+
+    def test_multiple_plausible_base_prices_remain_unverified(self):
+        result = _retail_result("Smerenie 2022. În Stoc. 750 ml. 150 RON. 160 RON. Adaugă în Coș.")
+
+        output = _format_verified_price_results([result], "Smerenie", 2022, "Romania")
+
+        assert "multiple ambiguous prices" in output
+        assert "Price:" not in output
+
     @pytest.mark.parametrize(
         ("page_content", "reason"),
         [
@@ -384,6 +470,9 @@ class TestTools:
             market="Romania",
             include_raw_content=True,
             force_refresh=False,
+            extract_missing_content=True,
+            candidate_name="Smerenie",
+            candidate_vintage=2022,
         )
 
     def test_search_wine_price_forwards_explicit_market_and_refresh(self):
@@ -398,6 +487,9 @@ class TestTools:
             market="France",
             include_raw_content=True,
             force_refresh=True,
+            extract_missing_content=True,
+            candidate_name="Smerenie",
+            candidate_vintage=2022,
         )
 
     def test_search_wine_price_rejects_invalid_market_without_fallback(self):
@@ -481,5 +573,8 @@ def test_price_tool_optional_domain_preserves_market_verification_contract() -> 
             market="Romania",
             include_raw_content=True,
             force_refresh=False,
+            extract_missing_content=True,
+            candidate_name="Barolo",
+            candidate_vintage=2019,
             domain="vivino.com",
         )
