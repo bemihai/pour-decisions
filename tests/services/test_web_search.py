@@ -19,6 +19,8 @@ def service_config(tmp_path):
     config.cache.enabled = True
     config.cache.max_entries = 100
     config.cache.db_path = str(tmp_path / "web_cache.db")
+    config.price_extraction.max_urls = 3
+    config.price_extraction.timeout_seconds = 10
     config.tavily.api_key_env = "TAVILY_API_KEY"
     return config
 
@@ -91,6 +93,150 @@ def test_price_provider_forwards_market_and_returns_page_content(service_config,
         country="Romania",
         include_raw_content="markdown",
     )
+
+
+def test_price_fallback_extracts_one_bounded_batch_and_keeps_partial_success(service_config, monkeypatch) -> None:
+    """Eligible missing-content candidates share one bounded, fail-soft extraction request."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.return_value = {
+        "results": [
+            *[
+                {
+                    "title": f"Smerenie 2021 offer {index}",
+                    "content": f"Pret {150 + index} lei",
+                    "url": f"https://retailer{index}.ro/smerenie-2021",
+                }
+                for index in range(1, 5)
+            ],
+            {
+                "title": "Smerenie 2021 existing content",
+                "content": "Pret 155 lei",
+                "raw_content": "same-call evidence",
+                "url": "https://retailer5.ro/smerenie-2021",
+            },
+        ]
+    }
+    engine._client.extract.return_value = {
+        "results": [
+            {
+                "url": "https://retailer1.ro/smerenie-2021",
+                "raw_content": "x" * 25_000,
+            },
+            {
+                "url": "https://retailer3.ro/smerenie-2021",
+                "raw_content": "Smerenie 2021 in stock. 153 RON. 750 ml.",
+            },
+        ],
+        "failed_results": [{"url": "https://retailer2.ro/smerenie-2021"}],
+    }
+
+    results = engine.search(
+        "Smerenie 2021 wine price buy retail Romania",
+        search_type="price",
+        market="Romania",
+        include_raw_content=True,
+        extract_missing_content=True,
+        candidate_name="Smerenie",
+        candidate_vintage=2021,
+    )
+
+    engine._client.extract.assert_called_once_with(
+        [
+            "https://retailer1.ro/smerenie-2021",
+            "https://retailer2.ro/smerenie-2021",
+            "https://retailer3.ro/smerenie-2021",
+        ],
+        format="markdown",
+        timeout=10.0,
+    )
+    assert len(results[0]["page_content"]) == 20_000
+    assert results[1]["page_content"] is None
+    assert results[2]["page_content"].startswith("Smerenie 2021 in stock")
+    assert results[3]["page_content"] is None
+    assert results[4]["page_content"] == "same-call evidence"
+
+
+def test_price_fallback_skips_ineligible_candidates(service_config, monkeypatch) -> None:
+    """Already disqualified candidates never consume fallback extraction capacity."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.return_value = {
+        "results": [
+            {"title": "Other wine 2021", "content": "150 RON", "url": "https://retailer.ro/other"},
+            {"title": "Smerenie 2020", "content": "150 RON", "url": "https://retailer.ro/wrong-vintage"},
+            {"title": "Smerenie 2021", "content": "Sold out 150 RON", "url": "https://retailer.ro/sold"},
+            {"title": "Smerenie 2021", "content": "Product details", "url": "https://retailer.ro/no-cue"},
+            {"title": "Smerenie 2021", "content": "150 RON", "url": "http://localhost/private"},
+        ]
+    }
+
+    engine.search(
+        "Smerenie 2021 wine price buy retail Romania",
+        search_type="price",
+        include_raw_content=True,
+        extract_missing_content=True,
+        candidate_name="Smerenie",
+        candidate_vintage=2021,
+    )
+
+    engine._client.extract.assert_not_called()
+
+
+def test_price_fallback_failure_preserves_unverified_results(service_config, monkeypatch) -> None:
+    """A provider extraction failure cannot fail the complete price search."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.return_value = {
+        "results": [
+            {
+                "title": "Smerenie 2021",
+                "content": "Pret 155 lei",
+                "url": "https://retailer.ro/smerenie-2021",
+            }
+        ]
+    }
+    engine._client.extract.side_effect = TimeoutError("fallback timed out")
+
+    results = engine.search(
+        "Smerenie 2021 wine price buy retail Romania",
+        search_type="price",
+        include_raw_content=True,
+        extract_missing_content=True,
+        candidate_name="Smerenie",
+        candidate_vintage=2021,
+    )
+
+    assert results[0]["page_content"] is None
+
+
+def test_price_fallback_cache_reuse_and_refresh_replacement(service_config, monkeypatch) -> None:
+    """Cached enriched evidence avoids calls, while refresh replaces search and extraction evidence."""
+    engine = _engine(service_config, monkeypatch)
+    engine._client.search.side_effect = [
+        {"results": [{"title": "Smerenie 2021", "content": "Pret 155 lei", "url": "https://retailer.ro/wine"}]},
+        {"results": [{"title": "Smerenie 2021", "content": "Pret 160 lei", "url": "https://retailer.ro/wine"}]},
+    ]
+    engine._client.extract.side_effect = [
+        {"results": [{"url": "https://retailer.ro/wine", "raw_content": "old evidence"}]},
+        {"results": [{"url": "https://retailer.ro/wine", "raw_content": "fresh evidence"}]},
+    ]
+    options = {
+        "search_type": "price",
+        "include_raw_content": True,
+        "extract_missing_content": True,
+        "candidate_name": "Smerenie",
+        "candidate_vintage": 2021,
+    }
+
+    first = engine.search("Smerenie 2021 price", **options)
+    cached = engine.search("Smerenie 2021 price", **options)
+    refreshed = engine.search("Smerenie 2021 price", force_refresh=True, **options)
+    replaced = engine.search("Smerenie 2021 price", **options)
+
+    assert first == cached
+    assert refreshed == replaced
+    assert first[0]["page_content"] == "old evidence"
+    assert refreshed[0]["page_content"] == "fresh evidence"
+    assert engine._client.search.call_count == 2
+    assert engine._client.extract.call_count == 2
 
 
 def test_market_separates_cache_entries_and_refresh_replaces_evidence(service_config, monkeypatch) -> None:

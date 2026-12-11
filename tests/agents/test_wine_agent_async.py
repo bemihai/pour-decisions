@@ -369,6 +369,64 @@ async def test_price_request_uses_verified_retail_listing_evidence(
 
 
 @pytest.mark.asyncio
+async def test_smerenie_price_request_uses_fallback_verified_romanian_listing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent path can quote exact Smerenie evidence recovered by fallback extraction."""
+
+    @tool
+    async def search_wine_price(
+        wine_name: str,
+        vintage: int | None = None,
+        market: str | None = None,
+        force_refresh: bool = False,
+    ) -> str:
+        """Return deterministic Romanian retailer evidence without a provider call."""
+        return (
+            "Applied retail market: Romania\n"
+            "Verified current retailer listings:\n"
+            "[1] Crama Oprisor - Smerenie 2021\n"
+            "    Price: RON 155.00 per bottle\n"
+            "    Availability: in stock\n"
+            "    Source: https://retailer.example/smerenie-2021"
+        )
+
+    price_plan = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": search_wine_price.name,
+                "args": {"wine_name": "Smerenie", "vintage": 2021},
+                "id": "smerenie-2021-price",
+            }
+        ],
+    )
+    verified_answer = (
+        "Smerenie 2021 is currently listed at RON 155.00 per bottle in Romania.\n\n"
+        "Sources:\nhttps://retailer.example/smerenie-2021"
+    )
+    bound_model = MagicMock()
+    bound_model.ainvoke = AsyncMock(side_effect=[price_plan, AIMessage(content=verified_answer)])
+    llm = MagicMock()
+    llm.bind_tools.return_value = bound_model
+    agent = WineAgent(
+        llm=llm,
+        tool_registry=_registry_from_definitions(
+            monkeypatch,
+            (_tool_definition(search_wine_price, ToolCategory.WEB_SEARCH),),
+        ),
+    )
+
+    result = await agent.ainvoke("Find the current price for Smerenie 2021.")
+
+    tool_messages = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert "RON 155.00 per bottle" in str(tool_messages[0].content)
+    assert result["tools_used"] == ["search_wine_price"]
+    assert result["final_answer"] == verified_answer
+    assert "https://retailer.example/smerenie-2021" in result["final_answer"]
+
+
+@pytest.mark.asyncio
 async def test_price_request_does_not_quote_unverified_retail_candidates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
