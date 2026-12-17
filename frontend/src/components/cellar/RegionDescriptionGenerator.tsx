@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 
@@ -20,11 +20,15 @@ export default function RegionDescriptionGenerator({
 }: RegionDescriptionGeneratorProps) {
   const router = useRouter();
   const pending = useRef(false);
-  const disclosure = useRef<HTMLDetailsElement>(null);
   const [description, setDescription] = useState(initialDescription);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    setDescription(initialDescription);
+  }, [initialDescription]);
 
   async function handleGenerate() {
     if (pending.current) return;
@@ -40,7 +44,7 @@ export default function RegionDescriptionGenerator({
       }
       if (!result.success || !result.description) throw new Error("No description returned");
       setDescription(result.description);
-      if (disclosure.current) disclosure.current.open = true;
+      setIsExpanded(true);
       router.refresh();
     } catch {
       setError("Could not generate the region description. Any previous description has been kept. Please retry.");
@@ -53,7 +57,11 @@ export default function RegionDescriptionGenerator({
   return (
     <div className="border-t border-border first:border-t-0">
       <div className="flex items-start gap-2">
-        <details ref={disclosure} className="group min-w-0 flex-1">
+        <details
+          className="group min-w-0 flex-1"
+          open={isExpanded}
+          onToggle={(event) => setIsExpanded(event.currentTarget.open)}
+        >
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
             About {regionName}
             <ChevronDown className="size-4 text-primary transition-transform group-open:rotate-180" aria-hidden="true" />

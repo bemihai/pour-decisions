@@ -295,7 +295,7 @@ export default async function WineDetailPage({ params }: PageProps) {
           {/* About this Wine */}
           <Card>
             <WineDescriptionGenerator
-              key={`${wine.id}:${wine.description ?? ""}`}
+              key={wine.id}
               wineId={wine.id}
               initialDescription={wine.description}
             />
@@ -356,7 +356,7 @@ export default async function WineDetailPage({ params }: PageProps) {
             <CardContent>
               {wine.producer_id && (
                 <ProducerDescriptionGenerator
-                  key={`${wine.producer_id}:${wine.producer_description ?? ""}`}
+                  key={`${wine.id}:${wine.producer_id}`}
                   wineId={wine.id}
                   producerName={wine.producer_name ?? "the producer"}
                   initialDescription={wine.producer_description}
@@ -364,13 +364,13 @@ export default async function WineDetailPage({ params }: PageProps) {
               )}
               {wine.region_id && (
                 <RegionDescriptionGenerator
-                  key={`${wine.region_id}:${wine.region_description ?? ""}`}
+                  key={`${wine.id}:${wine.region_id}`}
                   regionId={wine.region_id}
                   regionName={wine.region_name ?? "the region"}
                   initialDescription={wine.region_description}
                 />
               )}
-              {wine.grapes.length > 0 && <GrapeDescriptions grapes={wine.grapes} />}
+              {wine.grapes.length > 0 && <GrapeDescriptions key={wine.id} grapes={wine.grapes} />}
               <details className="group border-t border-border first:border-t-0">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-4 font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   Technical details

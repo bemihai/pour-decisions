@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 
@@ -17,9 +17,14 @@ export default function WineDescriptionGenerator({ wineId, initialDescription }:
   const router = useRouter();
   const pending = useRef(false);
   const [description, setDescription] = useState(initialDescription);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+
+  useEffect(() => {
+    setDescription(initialDescription);
+  }, [initialDescription]);
 
   async function handleGenerate() {
     if (pending.current) return;
@@ -35,6 +40,7 @@ export default function WineDescriptionGenerator({ wineId, initialDescription }:
       }
       if (!result.success || !result.description) throw new Error("No description returned");
       setDescription(result.description);
+      setIsExpanded(true);
       router.refresh();
     } catch {
       setError("Could not generate the wine description. Any previous description has been kept. Please retry.");
@@ -54,7 +60,11 @@ export default function WineDescriptionGenerator({ wineId, initialDescription }:
       </CardHeader>
       <CardContent>
         {description ? (
-          <details className="group max-w-[76ch]">
+          <details
+            className="group max-w-[76ch]"
+            open={isExpanded}
+            onToggle={(event) => setIsExpanded(event.currentTarget.open)}
+          >
             <summary className="cursor-pointer list-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className="line-clamp-3 text-sm leading-relaxed text-foreground group-open:hidden">{description}</span>
               <span className="mt-2 flex items-center justify-between gap-3 text-sm font-semibold text-primary">

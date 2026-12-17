@@ -36,6 +36,7 @@ describe.each(cases)("$name description controls", ({ name, render: renderContro
     const button = screen.getByRole("button", { name: `Regenerate ${name} description` });
     expect(button).toBeEnabled();
     expect(button).toHaveTextContent("");
+    expect(screen.getByText(/About/).closest("details")).not.toHaveAttribute("open");
     fireEvent.click(screen.getByText(/About/));
     expect(screen.getByText("Stored description.")).toBeInTheDocument();
     expect(generate).not.toHaveBeenCalled();
@@ -43,12 +44,27 @@ describe.each(cases)("$name description controls", ({ name, render: renderContro
 
   it("generates missing text, updates it, and offers regeneration", async () => {
     vi.mocked(generate).mockResolvedValue(generated);
-    render(renderControl(null));
+    const view = render(renderControl(null));
     fireEvent.click(screen.getByRole("button", { name: `Generate ${name} description` }));
     expect(await screen.findByRole("button", { name: `Regenerate ${name} description` })).toBeEnabled();
     expect(screen.getByText(generated.description!)).toBeInTheDocument();
+    expect(screen.getByText(/About/).closest("details")).toHaveAttribute("open");
     expect(generate).toHaveBeenCalledExactlyOnceWith(id);
     expect(refresh).toHaveBeenCalledOnce();
+
+    view.rerender(renderControl(generated.description));
+    expect(screen.getByText(/About/).closest("details")).toHaveAttribute("open");
+  });
+
+  it("expands cached text after successful regeneration", async () => {
+    vi.mocked(generate).mockResolvedValue(generated);
+    render(renderControl("Stored description."));
+    expect(screen.getByText(/About/).closest("details")).not.toHaveAttribute("open");
+
+    fireEvent.click(screen.getByRole("button", { name: `Regenerate ${name} description` }));
+
+    expect(await screen.findByText(generated.description!)).toBeInTheDocument();
+    expect(screen.getByText(/About/).closest("details")).toHaveAttribute("open");
   });
 
   it("disables while pending and retains cached text after a retryable failure", async () => {
