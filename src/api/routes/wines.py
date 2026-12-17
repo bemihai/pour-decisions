@@ -20,6 +20,7 @@ from src.api.schemas.wines import (
     DescriptionRequest,
     DescriptionResponse,
     GrapeDetail,
+    VintageExperience,
     WineDetailResponse,
 )
 from src.database.models import Bottle, Wine
@@ -40,6 +41,7 @@ def _wine_to_detail(
     wine: Wine,
     bottles: list[Bottle],
     owned_quantity: int,
+    vintage_experiences: list[dict],
     producer_repo: ProducerRepository,
     region_repo: RegionRepository,
 ) -> WineDetailResponse:
@@ -49,6 +51,7 @@ def _wine_to_detail(
         wine: Wine model instance from WineRepository.
         bottles: List of Bottle model instances for this wine.
         owned_quantity: Total in-cellar bottle count.
+        vintage_experiences: Personal experience attributed to matching vintages.
         producer_repo: Shared ProducerRepository instance (avoids repeated instantiation).
         region_repo: Shared RegionRepository instance (avoids repeated instantiation).
 
@@ -118,6 +121,7 @@ def _wine_to_detail(
         is_defective=bool(wine.is_defective) if wine.is_defective is not None else None,
         tasting_notes=wine.tasting_notes,
         last_tasted_date=str(wine.last_tasted_date) if wine.last_tasted_date else None,
+        vintage_experiences=[VintageExperience(**experience) for experience in vintage_experiences],
         q_purchased=wine.q_purchased,
         q_quantity=wine.q_quantity,
         q_consumed=wine.q_consumed,
@@ -153,8 +157,9 @@ def get_wine_detail(wine_id: int) -> WineDetailResponse:
     region_repo = RegionRepository()
     bottles = bottle_repo.get_by_wine(wine_id)
     owned_quantity = bottle_repo.get_owned_quantity(wine_id)
+    vintage_experiences = wine_repo.get_vintage_experiences(wine_id)
 
-    detail = _wine_to_detail(wine, bottles, owned_quantity, producer_repo, region_repo)
+    detail = _wine_to_detail(wine, bottles, owned_quantity, vintage_experiences, producer_repo, region_repo)
     detail.grapes = [GrapeDetail(**grape.model_dump()) for grape in GrapeRepository().get_by_wine(wine_id)]
     return detail
 

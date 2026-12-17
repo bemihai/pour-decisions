@@ -762,6 +762,16 @@ export interface GrapeDetail {
   description: string | null;
 }
 
+export interface VintageExperience {
+  wine_id: number;
+  vintage: number | null;
+  personal_rating: number | null;
+  do_like: boolean | null;
+  is_defective: boolean;
+  tasting_notes: string | null;
+  last_tasted_date: string | null;
+}
+
 export interface WineDetailResponse {
   grapes: GrapeDetail[];
   id: number;
@@ -794,6 +804,7 @@ export interface WineDetailResponse {
   is_defective: boolean | null;
   tasting_notes: string | null;
   last_tasted_date: string | null;
+  vintage_experiences: VintageExperience[];
   q_purchased: number;
   q_quantity: number;
   q_consumed: number;

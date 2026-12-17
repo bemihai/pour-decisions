@@ -112,3 +112,111 @@ def test_region_filter_unknown_and_combined_filters_remain_bounded(regional_wine
     assert [wine.id for wine in wines] == [1]
 
     assert repository.get_all(region_name="Drăgășani", producer_name="Crama Bauer") == []
+
+
+@pytest.fixture()
+def vintage_experiences_db(temp_dir: Path) -> Path:
+    """Create matching vintages with partial and conflicting experience data."""
+    db_path = temp_dir / "vintage-experiences.db"
+    assert initialize_database(db_path)
+
+    with get_db_connection(db_path) as conn:
+        producer = conn.execute(
+            "INSERT INTO producers (name, country) VALUES (?, ?)",
+            ("Villa Vinea", "Romania"),
+        ).lastrowid
+        case_variant_producer = conn.execute(
+            "INSERT INTO producers (name, country) VALUES (?, ?)",
+            ("VILLA VINEA", "Romania"),
+        ).lastrowid
+        other_producer = conn.execute(
+            "INSERT INTO producers (name, country) VALUES (?, ?)",
+            ("Other Producer", "Romania"),
+        ).lastrowid
+        region = conn.execute(
+            "INSERT INTO regions (primary_name, country) VALUES (?, ?)",
+            ("Târnave", "Romania"),
+        ).lastrowid
+        case_variant_region = conn.execute(
+            "INSERT INTO regions (primary_name, country) VALUES (?, ?)",
+            ("TÂRNAVE", "Romania"),
+        ).lastrowid
+        other_region = conn.execute(
+            "INSERT INTO regions (primary_name, country) VALUES (?, ?)",
+            ("Dealu Mare", "Romania"),
+        ).lastrowid
+
+        wines = (
+            (1, "Villa Vinea Rubin", producer, region, 2021),
+            (2, "villa vinea rubin", case_variant_producer, case_variant_region, 2019),
+            (3, "Villa Vinea Rubin", producer, region, 2018),
+            (4, "Villa Vinea Rubin", producer, region, 2017),
+            (5, "Villa Vinea Rubin", producer, region, 2016),
+            (6, "Villa Vinea Rubin", producer, region, 2015),
+            (7, "Villa Vinea Rubin", producer, region, 2014),
+            (8, "Villa Vinea Rubin", producer, region, 2013),
+            (9, "Villa Vinea Rubin", other_producer, region, 2012),
+            (10, "Villa Vinea Rubin", producer, other_region, 2011),
+            (11, "Villa Vinea Syrah", producer, region, 2010),
+        )
+        for wine in wines:
+            conn.execute(
+                """
+                INSERT INTO wines (id, source, wine_name, producer_id, region_id, vintage, wine_type)
+                VALUES (?, 'manual', ?, ?, ?, ?, 'Red')
+                """,
+                wine,
+            )
+
+        conn.execute(
+            """
+            INSERT INTO tastings (
+                wine_id, personal_rating, do_like, tasting_notes, last_tasted_date
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (2, 92, 1, "Dark fruit and balanced tannins.", "2026-05-24"),
+        )
+        conn.execute("INSERT INTO tastings (wine_id, last_tasted_date) VALUES (?, ?)", (3, "2025-03-12"))
+        conn.execute("INSERT INTO tastings (wine_id, personal_rating) VALUES (?, ?)", (4, 86))
+        conn.execute("INSERT INTO tastings (wine_id, do_like) VALUES (?, ?)", (5, 0))
+        conn.execute("INSERT INTO tastings (wine_id, tasting_notes) VALUES (?, ?)", (6, "Developed fruit."))
+        conn.execute("INSERT INTO tastings (wine_id, is_defective) VALUES (?, ?)", (7, 1))
+        conn.execute(
+            "INSERT INTO tastings (wine_id, community_rating, tasting_notes) VALUES (?, ?, ?)",
+            (8, 91, "   "),
+        )
+        conn.execute("INSERT INTO tastings (wine_id, personal_rating) VALUES (?, ?)", (9, 99))
+        conn.execute("INSERT INTO tastings (wine_id, personal_rating) VALUES (?, ?)", (10, 98))
+        conn.execute("INSERT INTO tastings (wine_id, personal_rating) VALUES (?, ?)", (11, 97))
+        conn.commit()
+
+    return db_path
+
+
+def test_vintage_experiences_match_identity_and_order_personal_evidence(vintage_experiences_db: Path) -> None:
+    """Matching vintages preserve attributed fields in deterministic order."""
+    experiences = WineRepository(vintage_experiences_db).get_vintage_experiences(1)
+
+    assert [experience["wine_id"] for experience in experiences] == [2, 3, 4, 5, 6, 7]
+    assert experiences[0] == {
+        "wine_id": 2,
+        "vintage": 2019,
+        "personal_rating": 92,
+        "do_like": True,
+        "is_defective": False,
+        "tasting_notes": "Dark fruit and balanced tannins.",
+        "last_tasted_date": "2026-05-24",
+    }
+    assert experiences[1]["last_tasted_date"] == "2025-03-12"
+    assert experiences[2]["personal_rating"] == 86
+    assert experiences[3]["do_like"] is False
+    assert experiences[4]["tasting_notes"] == "Developed fruit."
+    assert experiences[5]["is_defective"] is True
+
+
+def test_vintage_experiences_exclude_community_only_and_other_identities(vintage_experiences_db: Path) -> None:
+    """Community rows and producer, region, or wine-name mismatches stay excluded."""
+    experiences = WineRepository(vintage_experiences_db).get_vintage_experiences(1)
+
+    assert {experience["wine_id"] for experience in experiences}.isdisjoint({8, 9, 10, 11})
+    assert WineRepository(vintage_experiences_db).get_vintage_experiences(999) == []

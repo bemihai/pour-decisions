@@ -111,6 +111,17 @@ class TestGetWineDetail:
         wine_repo = MagicMock()
         mock_wine_cls.return_value = wine_repo
         wine_repo.get_by_id.return_value = wine
+        wine_repo.get_vintage_experiences.return_value = [
+            {
+                "wine_id": 2,
+                "vintage": 2018,
+                "personal_rating": 91,
+                "do_like": True,
+                "is_defective": False,
+                "tasting_notes": "Earlier vintage note.",
+                "last_tasted_date": "2025-04-03",
+            }
+        ]
 
         bottle_repo = MagicMock()
         mock_bottle_cls.return_value = bottle_repo
@@ -138,6 +149,10 @@ class TestGetWineDetail:
         assert body.producer_name == "Domaine Test"
         assert body.country == "France"
         assert body.personal_rating == 88
+        assert len(body.vintage_experiences) == 1
+        assert body.vintage_experiences[0].wine_id == 2
+        assert body.vintage_experiences[0].vintage == 2018
+        assert body.vintage_experiences[0].do_like is True
         assert body.description == "A fine Burgundy Pinot Noir."
         assert body.producer_description == "Historic estate."
         assert body.region_description == "Classic limestone slopes."
@@ -168,6 +183,7 @@ class TestGetWineDetail:
             producer_id=None,
             region_id=None,
         )
+        wine_repo.get_vintage_experiences.return_value = []
         mock_bottle_cls.return_value.get_by_wine.return_value = [_make_bottle()]
         mock_bottle_cls.return_value.get_owned_quantity.return_value = 1
         mock_producer_cls.return_value.get_by_id.return_value = None
@@ -202,6 +218,7 @@ class TestGetWineDetail:
         wine_repo = MagicMock()
         mock_wine_cls.return_value = wine_repo
         wine_repo.get_by_id.return_value = wine
+        wine_repo.get_vintage_experiences.return_value = []
 
         bottle_repo = MagicMock()
         mock_bottle_cls.return_value = bottle_repo
@@ -214,6 +231,7 @@ class TestGetWineDetail:
         assert resp.status_code == 200
         body = WineDetailResponse(**resp.json())
         assert body.bottles == []
+        assert body.vintage_experiences == []
         assert body.owned_quantity == 0
         assert body.producer_description is None
 
@@ -226,6 +244,7 @@ class TestGetWineDetail:
         wine_repo = MagicMock()
         mock_wine_cls.return_value = wine_repo
         wine_repo.get_by_id.return_value = wine
+        wine_repo.get_vintage_experiences.return_value = []
 
         bottle_repo = MagicMock()
         mock_bottle_cls.return_value = bottle_repo

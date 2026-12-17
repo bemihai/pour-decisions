@@ -1,4 +1,5 @@
 """Pydantic response schemas for the wine detail API."""
+
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -29,6 +30,18 @@ class GrapeDetail(BaseModel):
     id: int
     name: str
     description: str | None = None
+
+
+class VintageExperience(BaseModel):
+    """Personal wine experience attributed to one vintage."""
+
+    wine_id: int
+    vintage: int | None = None
+    personal_rating: int | None = None
+    do_like: bool | None = None
+    is_defective: bool = False
+    tasting_notes: str | None = None
+    last_tasted_date: str | None = None
 
 
 class WineDetailResponse(BaseModel):
@@ -78,6 +91,7 @@ class WineDetailResponse(BaseModel):
     is_defective: bool | None = None
     tasting_notes: str | None = None
     last_tasted_date: str | None = None
+    vintage_experiences: list[VintageExperience] = Field(default_factory=list)
 
     # Community inventory
     q_purchased: int = 0
@@ -107,4 +121,3 @@ class DescriptionResponse(BaseModel):
     drink_from_year: int | None = None
     drink_to_year: int | None = None
     error: str | None = None
-

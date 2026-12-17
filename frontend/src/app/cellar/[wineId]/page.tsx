@@ -14,7 +14,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, ArrowLeft, ChevronDown, ThumbsDown, ThumbsUp } from "lucide-react";
 
-import type { BottleDetail, WineDetailResponse } from "@/lib/types";
+import type { BottleDetail, VintageExperience, WineDetailResponse } from "@/lib/types";
 import { ApiError, getWine } from "@/lib/api";
 import { cn, formatCurrency, ratingColor } from "@/lib/utils";
 import { getWineBottleIllustration, getWineTypeColors } from "@/lib/design-tokens";
@@ -80,6 +80,55 @@ function DetailField({
       <span className="type-caption text-muted-foreground">{label}</span>
       <span className="text-sm text-foreground">{value}</span>
     </div>
+  );
+}
+
+function VintageExperienceEntry({ experience }: { experience: VintageExperience }) {
+  const vintageLabel = experience.vintage != null ? String(experience.vintage) : "Non-vintage";
+
+  return (
+    <article
+      aria-label={`Experience for ${vintageLabel}`}
+      className="flex flex-col gap-3 rounded-lg border border-border/80 bg-background/65 p-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h3 className="font-semibold text-foreground">{vintageLabel}</h3>
+          {experience.personal_rating != null && (
+            <span className={cn("text-sm font-semibold tabular-nums", ratingColor(experience.personal_rating))}>
+              {experience.personal_rating}/100
+            </span>
+          )}
+        </div>
+        {experience.do_like != null && (
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            {experience.do_like ? (
+              <>
+                <ThumbsUp className="size-4 shrink-0 text-green-600" aria-hidden="true" />
+                <span className="text-green-700 dark:text-green-400">Liked this vintage</span>
+              </>
+            ) : (
+              <>
+                <ThumbsDown className="size-4 shrink-0 text-red-500" aria-hidden="true" />
+                <span className="text-red-600 dark:text-red-400">Did not like this vintage</span>
+              </>
+            )}
+          </span>
+        )}
+      </div>
+
+      {experience.is_defective && (
+        <div className="flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2">
+          <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <span className="text-sm font-medium text-destructive">Defective bottle · {vintageLabel}</span>
+        </div>
+      )}
+
+      {experience.tasting_notes && <TastingNote notes={experience.tasting_notes} />}
+      {experience.last_tasted_date && (
+        <p className="type-caption text-muted-foreground">Last tasted: {experience.last_tasted_date}</p>
+      )}
+    </article>
   );
 }
 
@@ -259,7 +308,7 @@ export default async function WineDetailPage({ params }: PageProps) {
               <div className="flex flex-col justify-center px-5">
                 <p className="type-caption font-semibold uppercase tracking-wide text-muted-foreground">Your rating</p>
                 <p className={cn("mt-1 text-2xl font-bold tabular-nums", ratingColor(wine.personal_rating))}>
-                  {wine.personal_rating != null ? `${wine.personal_rating}/100` : "Not rated"}
+                  {wine.personal_rating != null ? `${wine.personal_rating}/100` : "Not rated for this vintage"}
                 </p>
                 <p className="type-caption text-muted-foreground">Personal</p>
               </div>
@@ -303,48 +352,17 @@ export default async function WineDetailPage({ params }: PageProps) {
 
           <Card className="bg-brand-cream/35 dark:bg-brand-gold/10">
             <CardHeader className="pb-3">
-              <CardTitle className="type-section-title flex flex-wrap items-center justify-between gap-3 text-foreground">
-                Your experience
-                {wine.do_like != null && (
-                  <span className="flex items-center gap-2 text-sm font-semibold">
-                    {wine.do_like ? (
-                      <>
-                        <ThumbsUp className="size-4 shrink-0 text-green-600" aria-hidden="true" />
-                        <span className="text-green-700 dark:text-green-400">Liked this wine</span>
-                      </>
-                    ) : (
-                      <>
-                        <ThumbsDown className="size-4 shrink-0 text-red-500" aria-hidden="true" />
-                        <span className="text-red-600 dark:text-red-400">Did not like this wine</span>
-                      </>
-                    )}
-                  </span>
-                )}
-              </CardTitle>
+              <CardTitle className="type-section-title text-foreground">Your experience</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
-              {/* Defective warning */}
-              {wine.is_defective && (
-                <div className="flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2">
-                  <AlertTriangle className="size-4 shrink-0 text-destructive" aria-hidden="true" />
-                  <span className="text-sm font-medium text-destructive">Defective bottle</span>
-                </div>
-              )}
-              {/* Notes */}
-              {wine.tasting_notes && (
-                <>
-                  <TastingNote notes={wine.tasting_notes} />
-                  {wine.last_tasted_date && (
-                    <p className="type-caption text-muted-foreground">
-                      Last tasted: {wine.last_tasted_date}
-                    </p>
-                  )}
-                </>
-              )}
-              {!wine.tasting_notes && wine.do_like == null && !wine.is_defective && (
+              {wine.vintage_experiences.length > 0 ? (
+                wine.vintage_experiences.map((experience) => (
+                  <VintageExperienceEntry key={experience.wine_id} experience={experience} />
+                ))
+              ) : (
                 <p className="text-sm text-muted-foreground">
-                  You have no personal rating, preference, or tasting note for this wine.
-                  </p>
+                  You have no personal rating, preference, tasting note, or tasting date for any vintage of this wine.
+                </p>
               )}
             </CardContent>
           </Card>

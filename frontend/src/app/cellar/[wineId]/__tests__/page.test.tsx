@@ -60,6 +60,17 @@ const ownedWine = {
   is_defective: false,
   tasting_notes: "[2026-08-17] Balanced and ready to drink.",
   last_tasted_date: "2026-08-17",
+  vintage_experiences: [
+    {
+      wine_id: 14,
+      vintage: 2016,
+      personal_rating: 94,
+      do_like: true,
+      is_defective: false,
+      tasting_notes: "[2026-08-17] Balanced and ready to drink.",
+      last_tasted_date: "2026-08-17",
+    },
+  ],
   q_purchased: 16,
   q_quantity: 12,
   q_consumed: 4,
@@ -122,7 +133,7 @@ describe("wine detail presentation", () => {
     render(await WineDetailPage({ params: Promise.resolve({ wineId: "14" }) }));
 
     expect(screen.getByRole("heading", { level: 1, name: /A Representative Cellar Wine/ })).toBeInTheDocument();
-    expect(screen.getByText("94/100")).toBeInTheDocument();
+    expect(screen.getAllByText("94/100")).toHaveLength(2);
     expect(screen.getByText("91/100")).toBeInTheDocument();
     expect(screen.getByText("Ready to Drink")).toBeInTheDocument();
     expect(screen.getAllByText("Cellar · Bin 1.3").length).toBeGreaterThan(0);
@@ -143,6 +154,7 @@ describe("wine detail presentation", () => {
       do_like: null,
       tasting_notes: null,
       last_tasted_date: null,
+      vintage_experiences: [],
       description: null,
       producer_id: null,
       producer_name: null,
@@ -157,11 +169,85 @@ describe("wine detail presentation", () => {
 
     render(await WineDetailPage({ params: Promise.resolve({ wineId: "15" }) }));
 
-    expect(screen.getAllByText("Not rated")).toHaveLength(2);
+    expect(screen.getByText("Not rated for this vintage")).toBeInTheDocument();
+    expect(screen.getByText("Not rated")).toBeInTheDocument();
     expect(screen.getByText("No longer in cellar")).toBeInTheDocument();
     expect(screen.getByText("No bottles owned")).toBeInTheDocument();
-    expect(screen.getByText("You have no personal rating, preference, or tasting note for this wine.")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "You have no personal rating, preference, tasting note, or tasting date for any vintage of this wine.",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate wine description" })).toBeEnabled();
+  });
+
+  it("combines conflicting vintage experiences without losing attribution", async () => {
+    vi.mocked(getWine).mockResolvedValue({
+      ...ownedWine,
+      vintage: 2021,
+      personal_rating: null,
+      do_like: null,
+      tasting_notes: null,
+      last_tasted_date: null,
+      vintage_experiences: [
+        {
+          wine_id: 12,
+          vintage: 2019,
+          personal_rating: 92,
+          do_like: true,
+          is_defective: false,
+          tasting_notes: "Dark fruit, spice, and balanced tannins.",
+          last_tasted_date: "2026-05-24",
+        },
+        {
+          wine_id: 10,
+          vintage: 2017,
+          personal_rating: 86,
+          do_like: false,
+          is_defective: true,
+          tasting_notes: "Too developed for my preference.",
+          last_tasted_date: "2025-03-12",
+        },
+      ],
+    });
+
+    render(await WineDetailPage({ params: Promise.resolve({ wineId: "14" }) }));
+
+    expect(screen.getByText("Not rated for this vintage")).toBeInTheDocument();
+    const recent = screen.getByRole("article", { name: "Experience for 2019" });
+    const older = screen.getByRole("article", { name: "Experience for 2017" });
+    expect(recent).toHaveTextContent("92/100");
+    expect(recent).toHaveTextContent("Liked this vintage");
+    expect(recent).toHaveTextContent("Dark fruit, spice, and balanced tannins.");
+    expect(older).toHaveTextContent("86/100");
+    expect(older).toHaveTextContent("Did not like this vintage");
+    expect(older).toHaveTextContent("Defective bottle · 2017");
+    expect(recent.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("treats a rating without a note or preference as personal experience", async () => {
+    vi.mocked(getWine).mockResolvedValue({
+      ...ownedWine,
+      tasting_notes: null,
+      do_like: null,
+      last_tasted_date: null,
+      vintage_experiences: [
+        {
+          wine_id: 14,
+          vintage: 2016,
+          personal_rating: 94,
+          do_like: null,
+          is_defective: false,
+          tasting_notes: null,
+          last_tasted_date: null,
+        },
+      ],
+    });
+
+    render(await WineDetailPage({ params: Promise.resolve({ wineId: "14" }) }));
+
+    expect(screen.getByRole("article", { name: "Experience for 2016" })).toHaveTextContent("94/100");
+    expect(screen.queryByText(/You have no personal rating/)).not.toBeInTheDocument();
   });
 
   it("retains a long wine identity without truncating its accessible name", async () => {
