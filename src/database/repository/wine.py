@@ -1,4 +1,5 @@
 """Wine repository"""
+
 import unicodedata
 from datetime import datetime
 
@@ -33,6 +34,19 @@ def _region_search_terms(value: str) -> tuple[str, ...]:
         return tuple(name for name in normalized_names if name)
 
     return (requested,)
+
+
+def _wine_identity_key(
+    wine_name: str,
+    producer_name: str | None,
+    region_name: str | None,
+) -> tuple[str, str, str]:
+    """Return the case-insensitive identity shared by cellar vintages."""
+    return (
+        (producer_name or "").casefold(),
+        wine_name.casefold(),
+        (region_name or "").casefold(),
+    )
 
 
 class WineRepository:
@@ -82,6 +96,90 @@ class WineRepository:
             if row:
                 return Wine(**dict(row))
             return None
+
+    def get_vintage_experiences(self, wine_id: int) -> list[dict]:
+        """Return attributed personal experience for every matching vintage.
+
+        Vintages use the same identity as the cellar UI: producer name, wine
+        name, and region name, compared case-insensitively. Community-only
+        tasting rows are excluded because they are not personal experience.
+
+        Args:
+            wine_id: Database ID of the wine whose identity should be matched.
+
+        Returns:
+            Personal experience rows ordered by tasting date and vintage.
+        """
+        with get_db_connection(self.db_path) as conn:
+            target = conn.execute(
+                """
+                SELECT
+                    w.wine_name,
+                    p.name AS producer_name,
+                    COALESCE(r.primary_name || COALESCE(' - ' || r.secondary_name, ''), '') AS region_name
+                FROM wines w
+                LEFT JOIN producers p ON w.producer_id = p.id
+                LEFT JOIN regions r ON w.region_id = r.id
+                WHERE w.id = ?
+                """,
+                (wine_id,),
+            ).fetchone()
+            if target is None:
+                return []
+
+            rows = conn.execute("""
+                SELECT
+                    w.id AS wine_id,
+                    w.wine_name,
+                    w.vintage,
+                    p.name AS producer_name,
+                    COALESCE(r.primary_name || COALESCE(' - ' || r.secondary_name, ''), '') AS region_name,
+                    t.personal_rating,
+                    t.do_like,
+                    t.is_defective,
+                    t.tasting_notes,
+                    t.last_tasted_date
+                FROM wines w
+                JOIN tastings t ON w.id = t.wine_id
+                LEFT JOIN producers p ON w.producer_id = p.id
+                LEFT JOIN regions r ON w.region_id = r.id
+                WHERE
+                    t.personal_rating IS NOT NULL
+                    OR t.do_like IS NOT NULL
+                    OR NULLIF(TRIM(t.tasting_notes), '') IS NOT NULL
+                    OR t.is_defective = 1
+                    OR t.last_tasted_date IS NOT NULL
+                ORDER BY
+                    CASE WHEN t.last_tasted_date IS NULL THEN 1 ELSE 0 END,
+                    t.last_tasted_date DESC,
+                    CASE WHEN w.vintage IS NULL THEN 1 ELSE 0 END,
+                    w.vintage DESC,
+                    w.id ASC
+                """).fetchall()
+
+        target_key = _wine_identity_key(
+            target["wine_name"],
+            target["producer_name"],
+            target["region_name"],
+        )
+        experiences = []
+        for row in rows:
+            if _wine_identity_key(row["wine_name"], row["producer_name"], row["region_name"]) != target_key:
+                continue
+
+            experiences.append(
+                {
+                    "wine_id": row["wine_id"],
+                    "vintage": row["vintage"],
+                    "personal_rating": row["personal_rating"],
+                    "do_like": bool(row["do_like"]) if row["do_like"] is not None else None,
+                    "is_defective": bool(row["is_defective"]),
+                    "tasting_notes": row["tasting_notes"],
+                    "last_tasted_date": str(row["last_tasted_date"]) if row["last_tasted_date"] else None,
+                }
+            )
+
+        return experiences
 
     def get_by_external_id(self, external_id: str) -> Wine | None:
         """
