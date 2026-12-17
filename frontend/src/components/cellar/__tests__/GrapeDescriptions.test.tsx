@@ -24,6 +24,7 @@ describe("GrapeDescriptions", () => {
     expect(screen.getByText("About syrah")).toBeInTheDocument();
     expect(screen.getByText("Stored grape description.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Regenerate cabernet franc description" })).toBeEnabled();
+    expect(screen.getByText("About cabernet franc").closest("details")).not.toHaveAttribute("open");
     fireEvent.click(screen.getByText("About cabernet franc"));
     expect(screen.getByText("About cabernet franc").closest("details")).toHaveAttribute("open");
     expect(generateGrapeDescription).not.toHaveBeenCalled();
@@ -46,7 +47,9 @@ describe("GrapeDescriptions", () => {
   it("protects a pending request, displays the saved result and refreshes", async () => {
     let resolve!: (result: DescriptionResponse) => void;
     vi.mocked(generateGrapeDescription).mockReturnValue(new Promise((done) => { resolve = done; }));
-    render(<GrapeDescriptions grapes={grapes} />);
+    const view = render(<GrapeDescriptions grapes={grapes} />);
+    const first = screen.getByText("About cabernet franc").closest("details");
+    fireEvent.click(screen.getByText("About cabernet franc"));
     const button = screen.getByRole("button", { name: "Generate syrah description" });
     fireEvent.click(button);
     fireEvent.click(button);
@@ -55,8 +58,23 @@ describe("GrapeDescriptions", () => {
     await act(async () => resolve(generated));
     expect(screen.getByText(generated.description!)).toBeInTheDocument();
     expect(screen.getByText("About syrah").closest("details")).toHaveAttribute("open");
+    expect(first).toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Regenerate syrah description" })).toBeEnabled();
     expect(refresh).toHaveBeenCalledOnce();
+
+    view.rerender(<GrapeDescriptions grapes={[grapes[0], { ...grapes[1], description: generated.description }]} />);
+    expect(screen.getByText("About syrah").closest("details")).toHaveAttribute("open");
+    expect(first).toHaveAttribute("open");
+  });
+  it("expands cached text after successful regeneration", async () => {
+    vi.mocked(generateGrapeDescription).mockResolvedValue(generated);
+    render(<GrapeDescriptions grapes={grapes} />);
+    expect(screen.getByText("About cabernet franc").closest("details")).not.toHaveAttribute("open");
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate cabernet franc description" }));
+
+    expect(await screen.findByText(generated.description!)).toBeInTheDocument();
+    expect(screen.getByText("About cabernet franc").closest("details")).toHaveAttribute("open");
   });
   it("retains the previous description after failure and allows retry", async () => {
     vi.mocked(generateGrapeDescription).mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce(generated);

@@ -21,6 +21,7 @@ describe("wine detail description controls", () => {
   it("shows a named icon action for cached text without generating on load", () => {
     render(<WineDescriptionGenerator wineId={1079} initialDescription="Previously cached description." />);
     expect(screen.getAllByText("Previously cached description.")).toHaveLength(2);
+    expect(screen.getByText("Read full description").closest("details")).not.toHaveAttribute("open");
     const button = screen.getByRole("button", { name: "Regenerate wine description" });
     expect(button).toBeEnabled();
     expect(button).toHaveTextContent("");
@@ -29,12 +30,27 @@ describe("wine detail description controls", () => {
 
   it("generates from a missing state and keeps the action for regeneration", async () => {
     vi.mocked(generateWineDescription).mockResolvedValue(generated);
-    render(<WineDescriptionGenerator wineId={1079} initialDescription={null} />);
+    const view = render(<WineDescriptionGenerator wineId={1079} initialDescription={null} />);
     fireEvent.click(screen.getByRole("button", { name: "Generate wine description" }));
     expect(await screen.findAllByText(generated.description!)).toHaveLength(2);
+    expect(screen.getByText("Hide full description").closest("details")).toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Regenerate wine description" })).toBeEnabled();
     expect(generateWineDescription).toHaveBeenCalledExactlyOnceWith(1079);
     expect(refresh).toHaveBeenCalledOnce();
+
+    view.rerender(<WineDescriptionGenerator wineId={1079} initialDescription={generated.description} />);
+    expect(screen.getByText("Hide full description").closest("details")).toHaveAttribute("open");
+  });
+
+  it("expands a cached description after successful regeneration", async () => {
+    vi.mocked(generateWineDescription).mockResolvedValue(generated);
+    render(<WineDescriptionGenerator wineId={1079} initialDescription="Previously cached description." />);
+    expect(screen.getByText("Read full description").closest("details")).not.toHaveAttribute("open");
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate wine description" }));
+
+    expect(await screen.findAllByText(generated.description!)).toHaveLength(2);
+    expect(screen.getByText("Hide full description").closest("details")).toHaveAttribute("open");
   });
 
   it("disables a pending action and retains previous text on failure and retry", async () => {
