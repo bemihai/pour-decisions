@@ -256,7 +256,10 @@ describe("wine detail presentation", () => {
 
     render(await WineDetailPage({ params: Promise.resolve({ wineId: "16" }) }));
 
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(longName);
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading).toHaveTextContent(longName);
+    expect(heading).toHaveClass("line-clamp-2");
+    expect(heading).toHaveAttribute("title", `${longName} 2016`);
   });
 
   it("reveals existing reference content without triggering generation", async () => {
