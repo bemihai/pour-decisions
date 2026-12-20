@@ -271,7 +271,7 @@ export default async function WineDetailPage({ params }: PageProps) {
             aria-hidden="true"
           />
 
-          <div className="grid min-w-0 flex-1 gap-6 p-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-stretch">
+          <div className="grid min-w-0 flex-1 gap-6 p-6 xl:grid-cols-[minmax(0,1fr)_minmax(30rem,1fr)] xl:items-stretch">
             {/* Wine identity */}
             <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -285,7 +285,11 @@ export default async function WineDetailPage({ params }: PageProps) {
                 {wine.producer_name && (
                   <p className="font-medium leading-tight text-muted-foreground">{wine.producer_name}</p>
                 )}
-                <h1 id="wine-title" className="type-page-title leading-tight text-foreground [overflow-wrap:anywhere]">
+                <h1
+                  id="wine-title"
+                  className="type-page-title line-clamp-2 leading-tight text-foreground [overflow-wrap:anywhere]"
+                  title={`${wine.wine_name}${wine.vintage ? ` ${wine.vintage}` : ""}`}
+                >
                   {wine.wine_name}
                   {wine.vintage && (
                     <span className="ml-2 whitespace-nowrap text-2xl font-normal text-muted-foreground">
@@ -304,7 +308,7 @@ export default async function WineDetailPage({ params }: PageProps) {
               </div>
             </div>
 
-            <div className="grid min-w-[30rem] grid-cols-3 border-t border-border pt-4 lg:border-l lg:border-t-0 lg:pt-0">
+            <div className="grid min-w-0 grid-cols-3 border-t border-border pt-4 xl:border-l xl:border-t-0 xl:pt-0">
               <div className="flex flex-col justify-center px-5">
                 <p className="type-caption font-semibold uppercase tracking-wide text-muted-foreground">Your rating</p>
                 <p className={cn("mt-1 text-2xl font-bold tabular-nums", ratingColor(wine.personal_rating))}>

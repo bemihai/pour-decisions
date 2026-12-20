@@ -46,6 +46,7 @@ help:
 	@echo "  frontend        - Start Next.js dev server (port 3000)"
 	@echo "  dev-full        - Start ChromaDB + FastAPI + Next.js (all at once)"
 	@echo "  dev-stop        - Kill any lingering processes on :8000 and :3000"
+	@echo "  clean-local-branches - Delete every local Git branch except master"
 	@echo "  frontend-build  - Production build of Next.js app"
 	@echo "  frontend-test   - Run frontend tests"
 	@echo "  chroma-upload   - Populate ChromaDB with wine knowledge (incremental)"
@@ -93,3 +94,15 @@ help:
 	@echo "Web Search Commands:"
 	@echo "  web-cache-clear - Clear the web search result cache"
 	@echo ""
+
+.PHONY: clean-local-branches
+clean-local-branches:
+	@set -e; \
+	if [ "$$(git branch --show-current)" != "master" ]; then \
+		git switch master; \
+	fi; \
+	for branch in $$(git for-each-ref --format='%(refname:short)' refs/heads); do \
+		if [ "$$branch" != "master" ]; then \
+			git branch -D "$$branch"; \
+		fi; \
+	done
