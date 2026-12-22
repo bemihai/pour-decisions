@@ -221,17 +221,14 @@ class DescriptionService:
         elif self.use_web_search and not os.getenv(self.web_search_api_key_env, "").strip():
             self.use_web_search = False
             self._web_search_available = False
-            logger.info(
-                "Web search disabled for description generation: " f"{self.web_search_api_key_env} is not configured"
-            )
+            logger.info("Web search disabled for description generation: credential is not configured")
 
         logger.info(
             "DescriptionService web-search status: requested=%s enabled_by_config=%s "
-            "effective_use_web_search=%s api_key_env=%s api_key_present=%s",
+            "effective_use_web_search=%s credential_configured=%s",
             use_web_search,
             self.enable_web_search,
             self.use_web_search,
-            self.web_search_api_key_env,
             bool(os.getenv(self.web_search_api_key_env, "").strip()),
         )
 
